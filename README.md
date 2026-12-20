@@ -1,0 +1,67 @@
+# Caderno de Arquitetura de Software e Qualidade
+
+Arquitetura de software e técnicas de teste implementadas em Java puro, sem dependências. Cada exemplo tem:
+
+- o **código antes**: o problema acontecendo, sem a técnica;
+- o **código depois**: a técnica aplicada, e quando faz sentido a versão com Java atual (records, sealed, pattern matching, lambdas);
+- uma **demo executável** (`XxxDemo.java`) que roda os cenários lado a lado e imprime o que acontece;
+- uma **página em `docs/`** com simulador interativo, diagramas, limites da técnica, técnicas vizinhas e perguntas de entrevista.
+
+Nos exemplos deste caderno, as versões antes e depois ficam em subpacotes `before/` e `after/` quando há várias classes por versão, e em classes aninhadas da própria demo quando o exemplo é pequeno. As páginas buscam os trechos de código direto das regiões marcadas nos arquivos Java.
+
+Abra [`docs/index.html`](docs/index.html) no navegador para ver o caderno completo.
+
+## Como rodar
+
+Requer JDK 21 ou mais recente. Não é preciso instalar o Maven: o wrapper (`./mvnw`) baixa a versão certa na primeira execução.
+
+```bash
+./mvnw -q compile exec:java                                 # lista os exemplos
+./mvnw -q compile exec:java -Dexec.args=3                   # roda pelo número
+./mvnw -q compile exec:java -Dexec.args=clean-architecture  # ou pelo id
+```
+
+Ou gere o jar uma vez e rode direto:
+
+```bash
+./mvnw -q package
+java -jar target/software-architecture-learning-1.0-SNAPSHOT.jar fitness-functions
+```
+
+Na IDE, abra a pasta como projeto Maven (pelo `pom.xml`) e rode o `main` de qualquer `XxxDemo`.
+
+## Exemplos
+
+| #  | Tópico | Trilha | Cenário | Código | Página |
+|----|--------|--------|---------|--------|--------|
+| 01 | Clean Architecture | Arquitetura de software | Reserva de salas de reunião | `architecture/clean` | [docs](docs/architecture/01-clean-architecture.html) |
+| 02 | DDD tático: agregados | Arquitetura de software | Venda de ingressos com capacidade limitada | `architecture/aggregate` | [docs](docs/architecture/02-aggregate.html) |
+| 03 | DDD estratégico: contextos e ACL | Arquitetura de software | Livraria online: catálogo, estoque e entrega | `architecture/contexts` | [docs](docs/architecture/03-bounded-contexts.html) |
+| 04 | Monolito modular | Arquitetura de software | Plataforma de cursos: catálogo, matrícula, certificados e notificações | `architecture/modular` | [docs](docs/architecture/04-modular-monolith.html) |
+| 05 | Strangler Fig | Arquitetura de software | Sistema de um restaurante: cardápio, reservas e pedidos | `architecture/strangler` | [docs](docs/architecture/05-strangler-fig.html) |
+| 06 | Fitness functions | Arquitetura de software | Um pull request que quebra quatro regras de uma vez | `architecture/fitness` | [docs](docs/architecture/06-fitness-functions.html) |
+| 07 | Test doubles | Qualidade e testes | Confirmar a inscrição de uma pessoa num curso | `testing/doubles` | [docs](docs/testing/07-test-doubles.html) |
+| 08 | Property-based testing | Qualidade e testes | Juntar duas listas ordenadas (o merge do merge sort) | `testing/property` | [docs](docs/testing/08-property-based.html) |
+| 09 | Mutation testing | Qualidade e testes | A tabela de frete de uma loja | `testing/mutation` | [docs](docs/testing/09-mutation-testing.html) |
+| 10 | Consumer-driven contract testing | Qualidade e testes | O serviço de Pagamentos e dois consumidores, Loja e Contabilidade | `testing/contract` | [docs](docs/testing/10-contract-testing.html) |
+
+## Estrutura
+
+```
+src/main/java/softwarearchitecture/
+├── Launcher.java                 ponto de entrada único (número ou id)
+├── common/Console.java           helpers de saída compartilhados
+├── architecture/<tópico>/        XxxDemo.java + classes do exemplo
+└── testing/<tópico>/             XxxDemo.java + classes do exemplo
+docs/
+├── assets/caderno.css            estilos compartilhados das páginas
+├── index.html
+├── architecture/NN-<tópico>.html
+└── testing/NN-<tópico>.html
+```
+
+Para adicionar um exemplo: crie o pacote com a `XxxDemo`, registre uma linha em `Launcher.EXAMPLES`, crie a página em `docs/` e adicione a entrada em `docs/index.html` e nesta tabela.
+
+## Próximos tópicos planejados
+
+Arquitetura orientada a eventos, Vertical Slice Architecture, deterministic simulation testing e load testing.

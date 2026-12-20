@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caderno de Arquitetura de Software e Qualidade</title>
+<link rel="stylesheet" href="assets/caderno.css">
+<style>
+.idx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.idx-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--fg); }
+.idx-card:hover { border-color: var(--accent); }
+.idx-card span:last-child { color: var(--muted); font-size: 0.9rem; }
+</style>
+<body>
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <span class="eyebrow">software-architecture-learning</span>
+  <h1>Caderno de Arquitetura de Software e Qualidade</h1>
+  <p class="lede">Cada exemplo tem o código Java sem a técnica, o código com ela, uma demo executável e uma página com simulador, diagramas, limites e perguntas de entrevista.</p>
+</header>
+<section><span class="eyebrow">Arquitetura de software</span><h2>Arquitetura de software</h2><div class="idx-grid"><a class="idx-card" href="architecture/01-clean-architecture.html"><span class="eyebrow">01</span><strong>Clean Architecture</strong><span>A regra de dependência: o que é regra de negócio não conhece web, banco nem e-mail.</span></a><a class="idx-card" href="architecture/02-aggregate.html"><span class="eyebrow">02</span><strong>DDD tático: agregados</strong><span>Entidade raiz, objetos de valor e eventos de domínio protegendo uma regra que nunca pode quebrar.</span></a><a class="idx-card" href="architecture/03-bounded-contexts.html"><span class="eyebrow">03</span><strong>DDD estratégico: contextos e ACL</strong><span>Cada parte com o seu modelo e a sua linguagem, ligadas por fatos publicados e traduções.</span></a><a class="idx-card" href="architecture/04-modular-monolith.html"><span class="eyebrow">04</span><strong>Monolito modular</strong><span>Módulos com fronteira imposta no código, no mesmo processo, sem a rede no meio.</span></a><a class="idx-card" href="architecture/05-strangler-fig.html"><span class="eyebrow">05</span><strong>Strangler Fig</strong><span>Trocar um sistema legado por partes, atrás de uma fachada, sem uma virada de chave.</span></a><a class="idx-card" href="architecture/06-fitness-functions.html"><span class="eyebrow">06</span><strong>Fitness functions</strong><span>Regras de arquitetura escritas como código e executadas a cada commit.</span></a></div></section>
+<section><span class="eyebrow">Qualidade e testes</span><h2>Qualidade e testes</h2><div class="idx-grid"><a class="idx-card" href="testing/07-test-doubles.html"><span class="eyebrow">07</span><strong>Test doubles</strong><span>Dummy, stub, fake, spy e mock: cinco papéis para trocar uma dependência num teste.</span></a><a class="idx-card" href="testing/08-property-based.html"><span class="eyebrow">08</span><strong>Property-based testing</strong><span>Em vez de escolher exemplos, descreva uma regra que vale para toda entrada e deixe o computador gerar os casos.</span></a><a class="idx-card" href="testing/09-mutation-testing.html"><span class="eyebrow">09</span><strong>Mutation testing</strong><span>Planta defeitos no código e confere se algum teste reclama: mede a qualidade dos testes, não a quantidade de linhas executadas.</span></a><a class="idx-card" href="testing/10-contract-testing.html"><span class="eyebrow">10</span><strong>Consumer-driven contract testing</strong><span>Cada consumidor publica o que realmente usa da resposta e o provedor verifica isso antes de implantar.</span></a></div></section>
+</main>
+</html>
