@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mutation testing · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="testing">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html" aria-current="page">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 09</span>
+  <h1>Mutation testing</h1>
+  <p class="lede">Cobertura de linhas diz que o código foi executado, e não que alguém conferiu o resultado. Mutation testing faz a pergunta certa: se eu quebrar este operador, algum teste falha? Cada defeito plantado que passa batido aponta um teste que falta.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Marque os testes da suíte e veja quantos defeitos plantados ela detecta</h2>
+  <p class="hint">Comece com a suíte fraca, que parece razoável: três casos do meio de cada faixa. Depois acrescente os testes de fronteira e veja a pontuação subir.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Testes da suíte (marque os que existem)</span>
+    <div class="checks" id="casos"></div></div>
+  <div class="actions"><button id="fraca">Suíte fraca</button><button id="forte" class="primary">Suíte forte</button></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Mutantes</h3><table class="quotes"><tbody id="tab"></tbody></table></div>
+  <div class="card"><h3>Pontuação de mutação</h3><div class="verdict" id="verdict"></div><p class="hint" id="tip"></p></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: cobertura de 100% e nenhum assert</h2>
+  <p>O teste passa por todas as linhas de <code>Frete.calcular</code>, então o relatório de cobertura mostra 100%. Só que ele não confere nada: se alguém trocar um <code>&gt;</code> por <code>&gt;=</code> ou apagar o adicional de peso, continua verde.</p>
+  <p>Uma versão menos extrema do mesmo problema é a suíte com três casos do meio da faixa e nenhum nos limites, exatamente onde os erros de um-a-mais moram.</p>
+  <div class="codecol"><span class="file-tag">ANTES · CoberturaEnganosa.java</span><pre><code><span class="c">// Este "teste" passa por todas as linhas de Frete.calcular, ou seja, 100% de cobertura:</span>
+<span class="k">public</span> <span class="k">static</span> <span class="k">void</span> testeQueExecutaTudo() {
+    Frete.calcular(100, <span class="k">false</span>);
+    Frete.calcular(1000, <span class="k">true</span>);
+    Frete.calcular(9000, <span class="k">false</span>);
+    <span class="c">// ...e não confere nada. Se o cálculo estivesse errado, ele continuaria verde.</span>
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Do código aos mutantes e à pontuação</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 240" role="img" aria-label="O código original gera mutantes; a suíte é executada contra cada um; mortos contam a favor, sobreviventes apontam o teste que falta">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="20" y="85" width="150" height="70" rx="12" class="box"/><text x="95" y="113" text-anchor="middle" class="t-title">Código original</text><text x="95" y="133" text-anchor="middle" class="t-small">suíte verde</text>
+  <rect x="230" y="85" width="150" height="70" rx="12" class="box-accent"/><text x="305" y="113" text-anchor="middle" class="t-title">Mutador</text><text x="305" y="133" text-anchor="middle" class="t-small">um defeito por vez</text>
+  <path d="M170 120 H228" class="edge" marker-end="url(#ar)"/>
+  <rect x="440" y="20" width="150" height="40" rx="8" class="box"/><text x="515" y="45" text-anchor="middle" class="t-mono">&lt;= → &lt;</text>
+  <rect x="440" y="100" width="150" height="40" rx="8" class="box"/><text x="515" y="125" text-anchor="middle" class="t-mono">+= → -=</text>
+  <rect x="440" y="180" width="150" height="40" rx="8" class="box"/><text x="515" y="205" text-anchor="middle" class="t-mono">800 → 801</text>
+  <path d="M380 110 L438 42" class="edge" marker-end="url(#ar)"/><path d="M380 120 H438" class="edge" marker-end="url(#ar)"/><path d="M380 130 L438 198" class="edge" marker-end="url(#ar)"/>
+  <rect x="650" y="20" width="110" height="40" rx="8" class="box-ok"/><text x="705" y="45" text-anchor="middle" class="t-title">morto</text>
+  <rect x="650" y="100" width="110" height="40" rx="8" class="box-soft"/><text x="705" y="125" text-anchor="middle" class="t-title">sobreviveu</text>
+  <rect x="650" y="180" width="110" height="40" rx="8" class="box-soft"/><text x="705" y="205" text-anchor="middle" class="t-title">sobreviveu</text>
+  <path d="M590 40 H648" class="edge-dash" marker-end="url(#ar)"/><path d="M590 120 H648" class="edge-dash" marker-end="url(#ar)"/><path d="M590 200 H648" class="edge-dash" marker-end="url(#ar)"/>
+</svg>
+</div><figcaption>Cada mutante tem um único defeito. Mutante morto: algum teste falhou. Mutante sobrevivente: a suíte inteira continuou verde, e aquele defeito chegaria à produção.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: um mutador de verdade, compilando e rodando cada versão</h2>
+  <p>O mutador lê o fonte, acha operadores e constantes no trecho marcado e gera uma versão para cada troca. Cada versão é compilada em memória e a suíte roda contra ela. A <strong>pontuação de mutação</strong> é a fração de mutantes mortos.</p>
+  <p>Os sobreviventes viram uma lista de tarefas: <code>&lt;= → &lt;</code> sobreviveu, então falta um teste exatamente em 500 g. Com os testes de fronteira, a pontuação vai de 40% a 100%.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Mutador.java</span><pre><code><span class="k">private</span> <span class="k">static</span> <span class="k">final</span> Pattern ALVO = Pattern.compile("&lt;=|&gt;=|\\+=|\\*|&gt;|&lt;|\\b\\d+\\b");
+
+<span class="k">public</span> <span class="k">static</span> List&lt;Mutante&gt; gerar(<span class="k">String</span> fonte) {
+    <span class="k">int</span> ini = fonte.indexOf('\n', fonte.indexOf("// &lt;mutar&gt;"));        <span class="c">  // começa depois da linha do marcador</span>
+    <span class="k">int</span> fim = fonte.indexOf("// &lt;/mutar&gt;");
+    List&lt;Mutante&gt; mutantes = <span class="k">new</span> ArrayList&lt;&gt;();
+    Matcher m = ALVO.matcher(fonte.substring(ini, fim));
+    <span class="k">while</span> (m.find()) {
+        <span class="k">String</span> original = m.group();
+        <span class="k">String</span> trocado = trocar(original);
+        <span class="k">int</span> de = ini + m.start(), ate = ini + m.end();
+        <span class="k">String</span> codigo = fonte.substring(0, de) + trocado + fonte.substring(ate);
+        <span class="k">int</span> linha = (<span class="k">int</span>) fonte.substring(0, de).chars().filter(c -&gt; c == '\n').count() + 1;
+        mutantes.add(<span class="k">new</span> Mutante(mutantes.size() + 1, linha, original.trim(), trocado.trim(), codigo));
+    }
+    <span class="k">return</span> mutantes;
+}
+
+<span class="k">private</span> <span class="k">static</span> <span class="k">String</span> trocar(<span class="k">String</span> op) {
+    <span class="k">return</span> <span class="k">switch</span> (op) {
+        <span class="k">case</span> "&lt;=" -&gt; "&lt;";
+        <span class="k">case</span> "&gt;=" -&gt; "&gt;";
+        <span class="k">case</span> "&gt;" -&gt; "&gt;=";
+        <span class="k">case</span> "&lt;" -&gt; "&lt;=";
+        <span class="k">case</span> "+=" -&gt; "-=";
+        <span class="k">case</span> "*" -&gt; "/";
+        <span class="k">default</span> -&gt; <span class="k">String</span>.valueOf(Long.parseLong(op) + 1);
+    };
+}</code></pre></div><div class="codecol"><span class="file-tag">Suite.java</span><pre><code><span class="k">public</span> <span class="k">static</span> Suite fraca() {
+    <span class="k">return</span> <span class="k">new</span> Suite("fraca", List.of(
+            <span class="k">new</span> Caso("leve", 100, <span class="k">false</span>, 1200),
+            <span class="k">new</span> Caso("pesado", 1000, <span class="k">false</span>, 1900),
+            <span class="k">new</span> Caso("leve expresso", 100, <span class="k">true</span>, 2400)));
+}
+
+<span class="k">public</span> <span class="k">static</span> Suite forte() {
+    <span class="k">return</span> <span class="k">new</span> Suite("forte", List.of(
+            <span class="k">new</span> Caso("leve", 100, <span class="k">false</span>, 1200),
+            <span class="k">new</span> Caso("limite 500", 500, <span class="k">false</span>, 1200),
+            <span class="k">new</span> Caso("logo acima de 500", 501, <span class="k">false</span>, 1900),
+            <span class="k">new</span> Caso("pesado", 1000, <span class="k">false</span>, 1900),
+            <span class="k">new</span> Caso("limite 5000", 5000, <span class="k">false</span>, 1900),
+            <span class="k">new</span> Caso("logo acima de 5000", 5001, <span class="k">false</span>, 2700),
+            <span class="k">new</span> Caso("leve expresso", 100, <span class="k">true</span>, 2400),
+            <span class="k">new</span> Caso("pesadíssimo expresso", 9000, <span class="k">true</span>, 5400)));
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Custo</h3><p>São centenas ou milhares de execuções da suíte. Rode apenas sobre o código alterado no pull request, em testes rápidos, e deixe a rodada completa para a madrugada.</p></div><div class="note warn"><h3>Mutantes equivalentes</h3><p>Alguns defeitos plantados não mudam o comportamento (como `x * 1` virar `x / 1`), e nenhum teste consegue matá-los. Por isso 100% nem sempre é a meta, e o objetivo é um número alto e estável.</p></div><div class="note bad"><h3>Não mede se os testes testam o que importa</h3><p>Um defeito pequeno de operador é só uma amostra dos erros reais. Não pega requisito esquecido nem integração mal feita.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Regras de negócio com condições e limites (preço, frete, elegibilidade, prazos) e código crítico em que cobertura alta já existe e se quer saber se ela vale alguma coisa.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Test doubles (exemplo 07)</td><td>Um mock que só confere chamadas deixa muitos mutantes vivos: bom indicador de teste fraco.</td></tr><tr><td>Property-based testing (exemplo 08)</td><td>Propriedades costumam matar mais mutantes por teste, porque varrem a entrada.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Mesma ideia de transformar uma preocupação numa verificação automática na esteira.</td></tr><tr><td>PIT, Stryker, mutmut</td><td>Ferramentas que fazem isto em escala, mutando o bytecode (PIT, no Java) em vez do fonte.</td></tr><tr><td>Cobertura de linhas e de ramos</td><td>Continua útil para achar código nunca executado. Mutação mede se o que foi executado foi conferido.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>Qual a diferença entre cobertura e pontuação de mutação?</summary><p>A cobertura mede o que foi executado. A pontuação mede o que foi conferido: quantos defeitos plantados algum teste notou.</p></details><details><summary>O que é um mutante sobrevivente?</summary><p>Uma versão com um defeito que passou em toda a suíte. É um teste que falta, ou um mutante equivalente.</p></details><details><summary>O que é um mutante equivalente?</summary><p>Uma alteração que não muda o comportamento, como trocar `x * 1` por `x / 1`. Nenhum teste pode matá-lo, e por isso se descarta ou se aceita na meta.</p></details><details><summary>Por que os testes de fronteira matam tantos mutantes?</summary><p>Operadores como `<=` e `>` só se distinguem em cima do valor limite. Um teste em 500 g e outro em 501 g são os únicos que diferenciam `<=` de `<`.</p></details><details><summary>Dá para rodar isso em todo commit?</summary><p>Não em tudo. Rode só sobre as linhas alteradas, com limite de tempo, e deixe a varredura completa para a noite.</p></details><details><summary>Qual pontuação eu devo buscar?</summary><p>Um patamar estável e crescente para o código de negócio crítico, em vez de um número mágico. A conversa útil é sobre cada sobrevivente.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 5 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=9
+./mvnw -q compile exec:java -Dexec.args=mutation-testing</pre>
+  <p class="hint">Cenários: cobertura enganosa, os dez mutantes, a suíte fraca (40%), a suíte forte (100%) e o mutante equivalente. Rode a partir da raiz do projeto. Saída real da demo:</p>
+  <pre class="where">========================================================
+1. Cobertura de linhas: 100%, e nenhum erro seria notado
+========================================================
+  o teste passou por todas as linhas e continuaria verde com o cálculo errado.
+
+===================================================
+2. O mutador troca um operador ou constante por vez
+===================================================
+  mutante  1  linha 10: &lt;= → &lt;
+  mutante  2  linha 10: 500 → 501
+  mutante  3  linha 10: 1200 → 1201
+  mutante  4  linha 10: 1900 → 1901
+  mutante  5  linha 11: &gt; → &gt;=
+  mutante  6  linha 11: 5000 → 5001
+  mutante  7  linha 11: += → -=
+  mutante  8  linha 11: 800 → 801
+  mutante  9  linha 12: * → /
+  mutante 10  linha 12: 2 → 3
+  10 mutantes. Cada um é uma versão do código com exatamente um defeito plantado.
+
+============================================
+3. Suíte fraca (3 testes) contra os mutantes
+============================================
+  contra o código original: ✓ todos passam
+  SOBREVIVEU   1  linha 10: &lt;= → &lt;           nenhum teste notou
+  SOBREVIVEU   2  linha 10: 500 → 501        nenhum teste notou
+  morto        3  linha 10: 1200 → 1201      pego por "leve"
+  morto        4  linha 10: 1900 → 1901      pego por "pesado"
+  SOBREVIVEU   5  linha 11: &gt; → &gt;=           nenhum teste notou
+  SOBREVIVEU   6  linha 11: 5000 → 5001      nenhum teste notou
+  SOBREVIVEU   7  linha 11: += → -=          nenhum teste notou
+  SOBREVIVEU   8  linha 11: 800 → 801        nenhum teste notou
+  morto        9  linha 12: * → /            pego por "leve expresso"
+  morto       10  linha 12: 2 → 3            pego por "leve expresso"
+  pontuação de mutação: 4 de 10 = 40% (0 não compilaram e foram descartados)
+  o que falta testar: [linha 10: &lt;= → &lt;, linha 10: 500 → 501, linha 11: &gt; → &gt;=, linha 11: 5000 → 5001, linha 11: += → -=, linha 11: 800 → 801]
+
+============================================
+4. Suíte forte (8 testes) contra os mutantes
+============================================
+  contra o código original: ✓ todos passam
+  morto        1  linha 10: &lt;= → &lt;           pego por "limite 500"
+  morto        2  linha 10: 500 → 501        pego por "logo acima de 500"
+  morto        3  linha 10: 1200 → 1201      pego por "leve"
+  morto        4  linha 10: 1900 → 1901      pego por "logo acima de 500"
+  morto        5  linha 11: &gt; → &gt;=           pego por "limite 5000"
+…</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const casos = [
+    ["leve (100 g)", 100, false, 1200], ["limite 500", 500, false, 1200], ["logo acima de 500", 501, false, 1900], ["pesado (1000 g)", 1000, false, 1900],
+    ["limite 5000", 5000, false, 1900], ["logo acima de 5000", 5001, false, 2700], ["leve expresso", 100, true, 2400], ["pesadíssimo expresso", 9000, true, 5400]];
+  const mk = (lim, c1, c2, lim2, ac, mul, op) => (p, e) => { let b = (lim === "<" ? p < c1.l : p <= c1.l) ? c1.a : c1.b; if (lim2 === ">=" ? p >= ac.l : p > ac.l) b = op === "-" ? b - ac.v : b + ac.v; return e ? (mul === "/" ? b / c2 : b * c2) : b; };
+  const base = { lim: "<=", c1: { l: 500, a: 1200, b: 1900 }, c2: 2, lim2: ">", ac: { l: 5000, v: 800 }, mul: "*", op: "+" };
+  const muta = ch => { const o = JSON.parse(JSON.stringify(base)); Object.assign(o, ch(o)); return mk(o.lim, o.c1, o.c2, o.lim2, o.ac, o.mul, o.op); };
+  const mutantes = [
+    ["<= → <", o => ({ lim: "<" })], ["500 → 501", o => ({ c1: { ...o.c1, l: 501 } })], ["1200 → 1201", o => ({ c1: { ...o.c1, a: 1201 } })], ["1900 → 1901", o => ({ c1: { ...o.c1, b: 1901 } })],
+    ["> → >=", o => ({ lim2: ">=" })], ["5000 → 5001", o => ({ ac: { ...o.ac, l: 5001 } })], ["+= → -=", o => ({ op: "-" })], ["800 → 801", o => ({ ac: { ...o.ac, v: 801 } })],
+    ["* → /", o => ({ mul: "/" })], ["2 → 3", o => ({ c2: 3 })]].map(([t, f]) => [t, muta(f)]);
+  const caixas = casos.map((c, i) => { const l = document.createElement("label"); l.innerHTML = '<input type="checkbox" data-i="' + i + '"> ' + c[0]; $("casos").appendChild(l); return l.firstChild; });
+  const marcar = ids => caixas.forEach((c, i) => c.checked = ids.includes(i));
+  function render() {
+    const ativos = casos.filter((_, i) => caixas[i].checked);
+    let mortos = 0;
+    $("tab").innerHTML = mutantes.map(([t, f]) => {
+      const quem = ativos.find(c => f(c[1], c[2]) !== c[3]);
+      if (quem) mortos++;
+      return "<tr><td>" + t + '</td><td><span class="pill ' + (quem ? "ok" : "bad") + '">' + (quem ? "morto" : "sobreviveu") + '</span> <span class="why">' + (quem ? "por \"" + quem[0] + "\"" : "nenhum teste notou") + "</span></td></tr>";
+    }).join("");
+    const pct = Math.round(100 * mortos / mutantes.length), v = $("verdict");
+    v.className = "verdict " + (pct === 100 ? "ok" : pct >= 70 ? "" : "bad");
+    v.textContent = ativos.length ? mortos + " de " + mutantes.length + " = " + pct + "%" : "Sem testes: 0 de " + mutantes.length;
+    $("tip").textContent = "Cobertura de linhas desta suíte: " + (ativos.some(c => c[2]) && ativos.some(c => c[1] > 5000) ? "100%" : ativos.length ? "parcial" : "0%") + ". " + (pct < 100 && ativos.length ? "Os mutantes que sobreviveram apontam o teste que falta, normalmente um valor de fronteira." : "");
+  }
+  caixas.forEach(c => c.addEventListener("change", render));
+  $("fraca").addEventListener("click", () => { marcar([0, 3, 6]); render(); });
+  $("forte").addEventListener("click", () => { marcar([0, 1, 2, 3, 4, 5, 6, 7]); render(); });
+  marcar([0, 3, 6]); render();
+})();
+
+</script>
+</html>

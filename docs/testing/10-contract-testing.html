@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Consumer-driven contract testing · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="testing">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html" aria-current="page">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 10</span>
+  <h1>Consumer-driven contract testing</h1>
+  <p class="lede">Testes de ponta a ponta entre serviços são lentos e frágeis. Um contrato dirigido pelo consumidor deixa cada consumidor dizer o que lê da resposta, e o provedor roda essas verificações no próprio pipeline. Quem muda sabe, antes de ir ao ar, quem quebra.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Escolha as mudanças do provedor e veja quem o contrato bloqueia</h2>
+  <p class="hint">Renomear um campo e mudar um tipo quebram os consumidores que os usam. Acrescentar campos e remover o que ninguém cita passa sem aviso.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Mudanças que o time de Pagamentos quer implantar</span>
+    <div class="checks" id="muda"></div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Verificação dos contratos</h3><table class="quotes"><tbody id="tab"></tbody></table></div>
+  <div class="card"><h3>Pipeline do provedor</h3><div class="verdict" id="verdict"></div><p class="hint" id="tip"></p></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: os testes do provedor ficam verdes e a Loja quebra em produção</h2>
+  <p>O time de Pagamentos renomeia <code>status</code> para <code>situacao</code> por consistência. Os testes do provedor testam o provedor, então continuam verdes. A Loja só descobre quando a primeira compra falha.</p>
+  <p>O que falta é um lugar onde o que o consumidor espera esteja escrito de forma executável.</p>
+  <div class="codecol"><span class="file-tag">ANTES · PagamentosV1ESuaMudanca.java</span><pre><code>/** Resposta que a Loja conhece. */
+<span class="k">public</span> <span class="k">static</span> Map&lt;<span class="k">String</span>, Object&gt; respostaV1() {
+    Map&lt;<span class="k">String</span>, Object&gt; r = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    r.put("id", "pg_77");
+    r.put("status", "APROVADO");
+    r.put("valor", Map.of("centavos", 15990L, "moeda", "BRL"));
+    <span class="k">return</span> r;
+}
+
+/** Resposta depois que o time de Pagamentos "organizou" os nomes. Os testes do provedor continuam verdes. */
+<span class="k">public</span> <span class="k">static</span> Map&lt;<span class="k">String</span>, Object&gt; respostaOrganizada() {
+    Map&lt;<span class="k">String</span>, Object&gt; r = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    r.put("id", "pg_77");
+    r.put("situacao", "APROVADO");            <span class="c">  // era "status"</span>
+    r.put("valor", Map.of("centavos", 15990L, "moeda", "BRL"));
+    <span class="k">return</span> r;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Quem escreve, quem verifica</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 280" role="img" aria-label="Consumidores publicam contratos; o provedor os verifica no pipeline; o simulado do consumidor nasce do mesmo contrato">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="20" y="22" class="t-accent">CONSUMIDORES</text><text x="300" y="22" class="t-accent">CONTRATOS</text><text x="560" y="22" class="t-accent">PROVEDOR</text>
+  <rect x="20" y="50" width="160" height="60" rx="12" class="box"/><text x="100" y="86" text-anchor="middle" class="t-title">Loja</text>
+  <rect x="20" y="150" width="160" height="60" rx="12" class="box"/><text x="100" y="186" text-anchor="middle" class="t-title">Contabilidade</text>
+  <rect x="280" y="50" width="190" height="60" rx="12" class="box-accent"/><text x="375" y="76" text-anchor="middle" class="t-title">Contrato da Loja</text><text x="375" y="96" text-anchor="middle" class="t-small">id, status, valor.centavos</text>
+  <rect x="280" y="150" width="190" height="60" rx="12" class="box-accent"/><text x="375" y="176" text-anchor="middle" class="t-title">Contrato da Contab.</text><text x="375" y="196" text-anchor="middle" class="t-small">id, valor.centavos, taxa.centavos</text>
+  <rect x="580" y="80" width="180" height="100" rx="12" class="box-ok"/><text x="670" y="116" text-anchor="middle" class="t-title">Pagamentos</text><text x="670" y="136" text-anchor="middle" class="t-small">verifica cada contrato</text><text x="670" y="154" text-anchor="middle" class="t-small">no pipeline</text>
+  <path d="M180 80 H278" class="edge" marker-end="url(#ar)"/><path d="M180 180 H278" class="edge" marker-end="url(#ar)"/>
+  <path d="M470 80 L578 110" class="edge" marker-end="url(#ar)"/><path d="M470 180 L578 150" class="edge" marker-end="url(#ar)"/>
+  <path d="M375 112 V148" class="edge-dash"/>
+  <text x="20" y="250" class="t-small">O consumidor escreve o contrato. O provedor o verifica. O mesmo contrato gera o simulado usado nos testes do consumidor.</text>
+</svg>
+</div><figcaption>O contrato contém só os campos que o consumidor usa, e nada além. Por isso o provedor pode remover com segurança tudo o que nenhum contrato cita.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: contratos executáveis dos dois lados</h2>
+  <p>Cada consumidor registra suas <strong>expectativas</strong>: o caminho do campo e o tipo. O <strong>verificador</strong> roda no pipeline do provedor e confere a resposta real contra cada contrato, com mensagem que diz quem quebra e por quê. Do lado do consumidor, o mesmo contrato gera um <strong>simulado</strong> mínimo, e a Loja é testada sem o provedor no ar.</p>
+  <p>Uma mudança só é barrada se algum consumidor depende do que mudou. A que acrescenta um campo e remove um que ninguém cita passa.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Consumidores.java</span><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">final</span> Contrato LOJA = <span class="k">new</span> Contrato("Loja", "GET /pagamentos/{id}", List.of(
+        <span class="k">new</span> Expectativa("id", <span class="k">String</span>.<span class="k">class</span>),
+        <span class="k">new</span> Expectativa("status", <span class="k">String</span>.<span class="k">class</span>),
+        <span class="k">new</span> Expectativa("valor.centavos", Long.<span class="k">class</span>)));
+
+<span class="k">public</span> <span class="k">static</span> <span class="k">final</span> Contrato CONTABILIDADE = <span class="k">new</span> Contrato("Contabilidade", "GET /pagamentos/{id}", List.of(
+        <span class="k">new</span> Expectativa("id", <span class="k">String</span>.<span class="k">class</span>),
+        <span class="k">new</span> Expectativa("valor.centavos", Long.<span class="k">class</span>),
+        <span class="k">new</span> Expectativa("taxa.centavos", Long.<span class="k">class</span>)));</code></pre></div><div class="codecol"><span class="file-tag">Verificador.java</span><pre><code><span class="k">public</span> <span class="k">static</span> List&lt;<span class="k">String</span>&gt; verificar(Contrato contrato, Map&lt;<span class="k">String</span>, Object&gt; resposta) {
+    List&lt;<span class="k">String</span>&gt; quebras = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (Expectativa e : contrato.espera()) {
+        Object valor = buscar(resposta, e.caminho());
+        <span class="k">if</span> (valor == <span class="k">null</span>) {
+            quebras.add(contrato.consumidor() + " precisa de '" + e.caminho() + "' e o campo não existe mais");
+        } <span class="k">else</span> <span class="k">if</span> (!e.tipo().isInstance(valor)) {
+            quebras.add(contrato.consumidor() + " espera '" + e.caminho() + "' como " + e.tipo().getSimpleName()
+                    + " e veio " + valor.getClass().getSimpleName());
+        }
+    }
+    <span class="k">return</span> quebras;
+}
+
+@SuppressWarnings("unchecked")
+<span class="k">private</span> <span class="k">static</span> Object buscar(Map&lt;<span class="k">String</span>, Object&gt; raiz, <span class="k">String</span> caminho) {
+    Object atual = raiz;
+    <span class="k">for</span> (<span class="k">String</span> parte : caminho.split("\\.")) {
+        <span class="k">if</span> (!(atual <span class="k">instanceof</span> Map&lt;?, ?&gt; m)) <span class="k">return</span> <span class="k">null</span>;
+        atual = ((Map&lt;<span class="k">String</span>, Object&gt;) m).get(parte);
+    }
+    <span class="k">return</span> atual;
+}</code></pre></div><div class="codecol"><span class="file-tag">Simulado.java</span><pre><code>@SuppressWarnings("unchecked")
+<span class="k">public</span> <span class="k">static</span> Map&lt;<span class="k">String</span>, Object&gt; respostaDo(Contrato c) {
+    Map&lt;<span class="k">String</span>, Object&gt; raiz = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    <span class="k">for</span> (Expectativa e : c.espera()) {
+        <span class="k">String</span>[] partes = e.caminho().split("\\.");
+        Map&lt;<span class="k">String</span>, Object&gt; atual = raiz;
+        <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; partes.length - 1; i++) {
+            atual = (Map&lt;<span class="k">String</span>, Object&gt;) atual.computeIfAbsent(partes[i], k -&gt; <span class="k">new</span> LinkedHashMap&lt;<span class="k">String</span>, Object&gt;());
+        }
+        atual.put(partes[partes.length - 1], exemplo(e.tipo()));
+    }
+    <span class="k">return</span> raiz;
+}
+
+<span class="k">private</span> <span class="k">static</span> Object exemplo(Class&lt;?&gt; tipo) {
+    <span class="k">if</span> (tipo == Long.<span class="k">class</span>) <span class="k">return</span> 1L;
+    <span class="k">return</span> "exemplo";
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Contrato não é comportamento</h3><p>Ele diz que o campo existe e tem o tipo certo, e não que o valor está correto. A regra de negócio do provedor continua sendo testada no provedor.</p></div><div class="note warn"><h3>Exige disciplina entre times</h3><p>Os contratos precisam ser publicados e versionados em um lugar acessível (um broker, como o Pact Broker, ou um repositório compartilhado), e os consumidores precisam mantê-los.</p></div><div class="note bad"><h3>Não substitui o teste de integração</h3><p>Um ou dois testes de ponta a ponta ainda provam que o ambiente, a rede e a autenticação funcionam. O contrato evita centenas deles.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Vários times, serviços implantados de forma independente e uma API interna ou de parceiro que muda com frequência. Também serve a eventos de uma fila.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Bounded contexts (exemplo 03)</td><td>A camada anticorrupção protege o consumidor; o contrato vigia a fronteira.</td></tr><tr><td>Strangler fig (exemplo 05)</td><td>O contrato garante que o sistema novo continue respondendo ao que os consumidores do legado usam.</td></tr><tr><td>Test doubles (exemplo 07)</td><td>O simulado gerado do contrato é um fake que não mente, porque o provedor o verifica.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Também uma verificação automática de uma regra de arquitetura, aqui entre serviços.</td></tr><tr><td>Pact, Spring Cloud Contract</td><td>Ferramentas prontas, com broker, versionamento e a pergunta "posso implantar?".</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>O que significa "dirigido pelo consumidor"?</summary><p>O contrato nasce das expectativas dos consumidores, e não de uma especificação escrita pelo provedor. Ele contém só o que é usado de fato.</p></details><details><summary>Por que o provedor pode apagar um campo que ninguém cita?</summary><p>Porque nenhum contrato depende dele. A ausência de quebra é a prova de que a remoção é segura para quem está registrado.</p></details><details><summary>Como o contrato difere de um schema OpenAPI?</summary><p>O schema descreve tudo o que o provedor oferece. O contrato descreve só o que os consumidores usam, e por isso diz com precisão o que pode mudar.</p></details><details><summary>E se um consumidor não publicar o contrato?</summary><p>O provedor fica sem proteção para esse consumidor. Por isso o registro precisa ser parte do processo de entrega, e não opcional.</p></details><details><summary>Isso funciona para eventos e filas?</summary><p>Sim. O contrato descreve a mensagem esperada, o produtor verifica que ainda a publica daquele jeito e o consumidor testa contra um exemplo gerado.</p></details><details><summary>Contrato substitui versionamento de API?</summary><p>Não. Mudanças incompatíveis ainda pedem uma nova versão. O contrato diz quando a mudança é incompatível e para quem.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=10
+./mvnw -q compile exec:java -Dexec.args=contract-testing</pre>
+  <p class="hint">Cenários: mudança que quebra a Loja em produção, o contrato barrando no pipeline, uma mudança compatível liberada e o simulado gerado do contrato. Saída real da demo:</p>
+  <pre class="where">===================================================================================
+1. Sem contrato: a mudança passa nos testes do provedor e quebra a Loja em produção
+===================================================================================
+  Loja lê a v1:        status = APROVADO
+  Loja lê a organizada: ✗ a Loja lançou NullPointerException: 'status' veio ausente
+  o provedor só descobre quando o suporte avisa.
+
+=========================================================================
+2. Com contrato: o pipeline do provedor barra a mudança antes de ir ao ar
+=========================================================================
+  Loja          precisa de [id, status, valor.centavos]
+  Contabilidade precisa de [id, valor.centavos, taxa.centavos]
+
+── Candidata: renomeia status para situacao e remove a taxa ────
+  ✗ Loja precisa de 'status' e o campo não existe mais
+  ✗ Contabilidade precisa de 'taxa.centavos' e o campo não existe mais
+  → implantação bloqueada, e o time de Pagamentos sabe com quem falar
+
+── Candidata: troca o tipo de valor.centavos para texto ────────
+  ✗ Loja espera 'valor.centavos' como Long e veio String
+  ✗ Contabilidade espera 'valor.centavos' como Long e veio String
+  → implantação bloqueada, e o time de Pagamentos sabe com quem falar
+
+====================================================================
+3. O contrato também libera: acrescentar e remover o que ninguém usa
+====================================================================
+  a candidata acrescenta 'metodo' e apaga 'detalhesInternos', que nenhum contrato cita.
+  ✓ Loja: contrato cumprido
+  ✓ Contabilidade: contrato cumprido
+  → pode implantar
+
+===================================================================
+4. O consumidor testa contra um simulado gerado do próprio contrato
+===================================================================
+  resposta gerada: {id=exemplo, status=exemplo, valor={centavos=1}}
+  a Loja lê status = exemplo, sem o serviço de Pagamentos no ar.
+  o mesmo contrato alimenta os dois lados: o simulado do consumidor e a verificação do provedor.</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const mudancas = [
+    ["renomear status para situacao", r => { r.situacao = r.status; delete r.status; }],
+    ["remover taxa", r => { delete r.taxa; }],
+    ["valor.centavos passa a ser texto", r => { r.valor = { ...r.valor, centavos: String(r.valor.centavos) }; }],
+    ["acrescentar o campo metodo", r => { r.metodo = "PIX"; }],
+    ["remover detalhesInternos", r => { delete r.detalhesInternos; }]];
+  const contratos = { Loja: [["id", "string"], ["status", "string"], ["valor.centavos", "number"]], Contabilidade: [["id", "string"], ["valor.centavos", "number"], ["taxa.centavos", "number"]] };
+  const busca = (o, c) => c.split(".").reduce((a, k) => (a && typeof a === "object" ? a[k] : undefined), o);
+  const caixas = mudancas.map((m, i) => { const l = document.createElement("label"); l.innerHTML = '<input type="checkbox"> ' + m[0]; $("muda").appendChild(l); return l.firstChild; });
+  function render() {
+    const r = { id: "pg_77", status: "APROVADO", valor: { centavos: 15990, moeda: "BRL" }, taxa: { centavos: 320 }, detalhesInternos: "lote=7" };
+    mudancas.forEach((m, i) => caixas[i].checked && m[1](r));
+    let quebras = 0, html = "";
+    for (const [quem, campos] of Object.entries(contratos)) {
+      const falhas = campos.map(([c, t]) => { const v = busca(r, c); return v === undefined ? c + ": campo ausente" : typeof v !== t ? c + ": veio " + typeof v : null; }).filter(Boolean);
+      quebras += falhas.length;
+      html += "<tr><td>" + quem + '</td><td><span class="pill ' + (falhas.length ? "bad" : "ok") + '">' + (falhas.length ? "quebra" : "cumpre") + '</span> <span class="why">' + (falhas.join("; ") || "usa só campos que continuam lá") + "</span></td></tr>";
+    }
+    $("tab").innerHTML = html;
+    const v = $("verdict"); v.className = "verdict " + (quebras ? "bad" : "ok");
+    v.textContent = quebras ? "✗ Implantação bloqueada (" + quebras + (quebras === 1 ? " quebra" : " quebras") + ")" : "✓ Pode implantar";
+    $("tip").textContent = quebras ? "O pipeline diz qual consumidor e qual campo. A conversa acontece antes da produção." : caixas.some(c => c.checked) ? "Acrescentar campos e remover o que ninguém cita é seguro, e é o contrato que dá essa certeza." : "Marque uma mudança para ver o efeito.";
+  }
+  caixas.forEach(c => c.addEventListener("change", render)); render();
+})();
+
+</script>
+</html>
