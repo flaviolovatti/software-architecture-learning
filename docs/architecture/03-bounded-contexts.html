@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DDD estratégico: contextos e ACL · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html" aria-current="page">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 03</span>
+  <h1>DDD estratégico: contextos e ACL</h1>
+  <p class="lede">A palavra "livro" significa coisas diferentes para quem cuida do catálogo, do estoque e da entrega. Em vez de um modelo único que tenta servir todos, cada contexto tem o seu, e as diferenças são resolvidas nas fronteiras.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Uma mudança que era de um módulo só: quantos são afetados?</h2>
+  <p class="hint">Escolha a organização e o que mudou. Vermelho: precisa mudar. Amarelo: precisa recompilar e retestar. Verde: intacto.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Modelo da livraria</span>
+    <div class="seg" id="impl">
+      <button data-impl="before" aria-pressed="true">Um Produto para todos</button>
+      <button data-impl="after" aria-pressed="false">Contextos separados e traduções</button>
+    </div></div>
+  <div><span class="group-label">O que mudou</span>
+    <div class="seg" id="chg">
+      <button data-chg="cat" aria-pressed="true">Catálogo renomeia "titulo" para "nome"</button>
+      <button data-chg="est" aria-pressed="false">Estoque passa a ter saldo por depósito</button>
+      <button data-chg="ent" aria-pressed="false">Entrega soma 120 g de embalagem</button>
+      <button data-chg="forn" aria-pressed="false">Fornecedor manda pubStatus = 7</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Efeito em cada parte <span id="count"></span></h3>
+    <div id="boxes" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"></div></div>
+  <div class="card"><h3>Por quê</h3><p id="why" style="font-size:.92rem"></p>
+    <div class="verdict" id="verdict"></div></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: um Produto que serve a todos, e uma palavra com dois significados</h2>
+  <p>A classe <code>Produto</code> tem os campos de três áreas. Cada módulo lê e escreve nos mesmos campos, e o campo <code>disponivel</code> acaba significando "tem saldo" para o estoque e "pode ser exibido" para o catálogo.</p>
+  <p>Quando o saldo zera, o estoque marca o livro como indisponível e a página some da vitrine, mesmo que a loja aceite encomenda. Ninguém escreveu esse bug: ele nasce de dois significados no mesmo nome.</p>
+  <div class="codecol"><span class="file-tag">ANTES · LojaLegada.java</span><pre><code>/** Catálogo: mostra na vitrine o que está "disponível". */
+<span class="k">public</span> <span class="k">boolean</span> aparecenaVitrine(Produto p) {
+    <span class="k">return</span> p.disponivel;
+}
+
+/** Estoque: baixa o saldo e marca como indisponível quando zera. */
+<span class="k">public</span> <span class="k">void</span> baixar(Produto p, <span class="k">int</span> quantidade) {
+    p.saldo -= quantidade;
+    p.disponivel = p.saldo &gt; 0;         <span class="c">  // o estoque decide, sem saber, o que o catálogo mostra</span>
+}
+
+/** Entrega: o frete por faixa de peso. */
+<span class="k">public</span> <span class="k">int</span> freteEmCentavos(Produto p) {
+    <span class="k">return</span> p.pesoGramas &lt;= 500 ? 1200 : 1900;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Mapa de contextos</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 360" role="img" aria-label="Mapa de contextos: fornecedor, catálogo, estoque e entrega, ligados por fatos publicados e traduções">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="20" y="130" width="150" height="90" rx="12" class="box-soft"/>
+  <text x="95" y="160" text-anchor="middle" class="t-title">Fornecedor</text><text x="95" y="178" text-anchor="middle" class="t-stereo">sistema externo</text>
+  <text x="95" y="200" text-anchor="middle" class="t-mono">ti, au, pubStatus</text>
+  <rect x="225" y="140" width="64" height="70" rx="10" class="box-bad"/>
+  <text x="257" y="170" text-anchor="middle" class="t-title">ACL</text><text x="257" y="188" text-anchor="middle" class="t-stereo">tradução</text>
+  <rect x="330" y="60" width="190" height="110" rx="14" class="box-accent"/>
+  <text x="425" y="90" text-anchor="middle" class="t-title">Catálogo</text><text x="425" y="108" text-anchor="middle" class="t-stereo">contexto delimitado</text>
+  <text x="425" y="136" text-anchor="middle" class="t-mono">Livro: título, sinopse,</text><text x="425" y="152" text-anchor="middle" class="t-mono">publicado</text>
+  <rect x="330" y="215" width="90" height="100" rx="14" class="box-soft"/>
+  <text x="375" y="245" text-anchor="middle" class="t-title">Estoque</text><text x="375" y="275" text-anchor="middle" class="t-mono">saldo,</text><text x="375" y="291" text-anchor="middle" class="t-mono">encomenda</text>
+  <rect x="440" y="215" width="80" height="100" rx="14" class="box-soft"/>
+  <text x="480" y="245" text-anchor="middle" class="t-title">Entrega</text><text x="480" y="275" text-anchor="middle" class="t-mono">peso</text><text x="480" y="291" text-anchor="middle" class="t-mono">embalado</text>
+  <rect x="590" y="110" width="170" height="110" rx="12" class="box-ok"/>
+  <text x="675" y="140" text-anchor="middle" class="t-title">LivroPublicado</text><text x="675" y="158" text-anchor="middle" class="t-stereo">linguagem publicada</text>
+  <text x="675" y="184" text-anchor="middle" class="t-mono">isbn, titulo, pesoGramas</text><text x="675" y="204" text-anchor="middle" class="t-small">pequena e estável</text>
+  <path d="M170 175 H223" class="edge" marker-end="url(#ar)"/>
+  <path d="M289 175 H328" class="edge" marker-end="url(#ar)"/>
+  <path d="M520 130 H588" class="edge-dash" marker-end="url(#ar)"/><text x="554" y="122" text-anchor="middle" class="t-small">publica</text>
+  <path d="M640 220 V250 H423 V217" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M700 220 V268 H522" class="edge-dash" marker-end="url(#ar)"/>
+  <text x="560" y="262" class="t-small">cada um traduz para o seu modelo</text>
+  <text x="20" y="345" class="t-ok">Cada modelo é consistente dentro do seu contexto. As diferenças de significado ficam nas fronteiras.</text>
+</svg>
+</div><figcaption>Cada contexto tem o seu modelo. O único contrato compartilhado é o fato <code>LivroPublicado</code>, pequeno e estável. O fornecedor, que tem formato próprio, entra por uma camada anticorrupção.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: três modelos, duas traduções e uma camada anticorrupção</h2>
+  <p><code>Livro</code>, <code>ItemDeEstoque</code> e <code>Volume</code> são três classes diferentes para "o mesmo" livro, e cada uma só tem o que o seu contexto precisa. As traduções ficam na fronteira e carregam as decisões de cada um, como o peso da caixa da entrega.</p>
+  <p>A camada anticorrupção faz o mesmo para um sistema externo: o código <code>pubStatus = 9</code> do fornecedor vira um <code>publicado = false</code> do catálogo, e um código desconhecido falha ali, na fronteira.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Traducoes.java</span><pre><code>/** Na fronteira de cada contexto: o fato publicado vira o modelo local, com as decisões de cada um. */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> Traducoes {
+
+    <span class="k">private</span> Traducoes() {
+    }
+
+    /** O estoque decide o que fazer com um livro novo: começa vazio e aceita encomenda. */
+    <span class="k">public</span> <span class="k">static</span> ItemDeEstoque paraEstoque(LivroPublicado l) {
+        <span class="k">return</span> <span class="k">new</span> ItemDeEstoque(l.isbn(), 0, <span class="k">true</span>);
+    }
+
+    /** A entrega decide o peso embalado: livro + 120 g de caixa. O catálogo não sabe disso. */
+    <span class="k">public</span> <span class="k">static</span> Volume paraEntrega(LivroPublicado l) {
+        <span class="k">return</span> <span class="k">new</span> Volume(l.isbn(), l.pesoGramas() + 120);
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">CamadaAnticorrupcao.java</span><pre><code>/**
+ * Camada anticorrupção: o único lugar que conhece o formato do fornecedor.
+ * O modelo do catálogo não aprende "ti", "au" nem o código 9 de pubStatus.
+ */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> CamadaAnticorrupcao {
+
+    <span class="k">private</span> CamadaAnticorrupcao() {
+    }
+
+    <span class="k">public</span> <span class="k">static</span> Livro paraCatalogo(RegistroDoFornecedor r) {
+        <span class="k">boolean</span> publicado = <span class="k">switch</span> (r.pubStatus()) {
+            <span class="k">case</span> 1 -&gt; <span class="k">true</span>;
+            <span class="k">case</span> 0, 9 -&gt; <span class="k">false</span>;          <span class="c">  // 0 = rascunho, 9 = fora de catálogo</span>
+            <span class="k">default</span> -&gt; <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("pubStatus desconhecido: " + r.pubStatus());
+        };
+        <span class="k">return</span> <span class="k">new</span> Livro(r.isbn13().replace("-", ""), r.ti().strip(), r.au().strip(), r.sinopseTxt(), publicado);
+    }
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Time pequeno, produto pequeno</h3><p>Se uma equipe pequena entende o domínio inteiro, um modelo único pode ser a melhor escolha. A separação custa tradução, duplicação e mais pontos de integração.</p></div><div class="note warn"><h3>Traduções que viram burocracia</h3><p>Se as classes dos contextos são cópias umas das outras, a fronteira está no lugar errado ou o contexto é um só.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Dividir em contextos não define sozinho como eles se comunicam (eventos, API, banco compartilhado) nem quem manda quando dois contextos discordam. Isso é o mapa de contextos e as relações entre as equipes.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>A mesma palavra tem significados diferentes em reuniões diferentes, um campo é lido por vários módulos com intenções distintas, ou uma mudança de uma equipe quebra outra.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>DDD tático (exemplo 02)</td><td>Dentro de cada contexto, agregados, entidades e objetos de valor modelam as regras.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>Contextos viram módulos com fronteira imposta no código, ainda no mesmo processo.</td></tr><tr><td>Microsserviços</td><td>Um contexto delimitado é um bom candidato a serviço, mas não precisa virar serviço. Contexto é uma fronteira de modelo, serviço é uma fronteira de implantação.</td></tr><tr><td>Adapter (design-pattern-learning)</td><td>O padrão de código por trás de cada tradução. A camada anticorrupção é um Adapter com a responsabilidade de proteger o modelo.</td></tr><tr><td>Strangler Fig (exemplo 05)</td><td>Costuma usar uma camada anticorrupção entre o sistema novo e o legado.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>O que é um bounded context?</summary><p>A fronteira dentro da qual um modelo e uma linguagem são consistentes. Dentro dela, cada termo tem um só significado. Entre contextos, o mesmo termo pode significar coisas diferentes.</p></details><details><summary>Contexto é a mesma coisa que microsserviço?</summary><p>Não. Contexto é uma fronteira de modelo e de linguagem. Serviço é uma fronteira de implantação. Um contexto pode ser um módulo de um monolito ou vários serviços.</p></details><details><summary>Para que serve a camada anticorrupção?</summary><p>Para impedir que o modelo de um sistema externo ou legado contamine o seu. Ela traduz na entrada e falha cedo quando encontra algo que não entende.</p></details><details><summary>O que é a linguagem publicada?</summary><p>O contrato compartilhado entre contextos. Quanto menor e mais estável, mais independência cada contexto mantém. Aqui, <code>LivroPublicado</code> tem três campos.</p></details><details><summary>Como saber onde traçar a fronteira?</summary><p>Pela linguagem: onde o mesmo termo muda de significado, ou onde equipes diferentes tomam decisões diferentes sobre o mesmo conceito. Conversas com o negócio ajudam mais do que o diagrama de classes.</p></details><details><summary>Duplicar o modelo não viola o DRY?</summary><p>DRY trata de conhecimento duplicado. Aqui o conhecimento é diferente em cada contexto, só os nomes se parecem. Um modelo único acopla coisas que mudam por razões diferentes.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=3
+./mvnw -q compile exec:java -Dexec.args=bounded-contexts</pre>
+  <p class="hint">Cenários: modelo único, contextos separados, mudança local e camada anticorrupção. Saída real da demo:</p>
+  <pre class="where">=========================================================
+1. Modelo único: o estoque zera e o livro some da vitrine
+=========================================================
+  na vitrine antes da última venda: true
+  saldo = 0 → na vitrine: false
+  o campo 'disponivel' significa 'tem saldo' para o estoque e 'pode ser exibido' para o catálogo.
+  resultado: a página do livro, as avaliações e o link do Google saem do ar por falta de saldo.
+
+===============================================================================
+2. Contextos separados: cada um com o seu modelo, ligados por um fato publicado
+===============================================================================
+  catálogo: Dom Casmurro, na vitrine = true
+  estoque: sku 9788535902778, saldo 0, pode vender = true (aceita encomenda)
+  entrega: peso embalado 430 g → frete R$ 12,00
+  estoque sem saldo e sem encomenda: pode vender = false, e o catálogo continua com na vitrine = true
+
+=========================================================
+3. Uma mudança que só interessa à entrega fica na entrega
+=========================================================
+  pedido: o frete passa a considerar 120 g de embalagem.
+  modelo único: acrescenta/ajusta campo em Produto → catálogo, estoque e entrega recompilam e retestam.
+  contextos: só a tradução mudou → um livro de 420 g passa de R$ 12,00 para R$ 19,00
+
+=====================================================================
+4. Camada anticorrupção: o formato do fornecedor fica do lado de fora
+=====================================================================
+  pubStatus=1 → "Dom Casmurro" de Machado de Assis, isbn 9788535902778, publicado = true
+  pubStatus=0 → "Rascunho de Obra" de Autor Novo, isbn 9788580861231, publicado = false
+  pubStatus=9 → "Título Antigo" de Autor Antigo, isbn 9788500000000, publicado = false
+  código novo do fornecedor → a camada falha na fronteira: pubStatus desconhecido: 7</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const NAMES = { cat: "Catálogo", est: "Estoque", ent: "Entrega", fro: "Fronteira (traduções e ACL)" };
+  const LABEL = { alt: "precisa mudar", ret: "recompila e retesta", ok: "intacto", na: "não existe" };
+  const TOUCH = {
+    before: {
+      cat:  { cat: "alt", est: "alt", ent: "alt", fro: "na" },
+      est:  { cat: "alt", est: "alt", ent: "ret", fro: "na" },
+      ent:  { cat: "ret", est: "ret", ent: "alt", fro: "na" },
+      forn: { cat: "alt", est: "ret", ent: "ret", fro: "na" }
+    },
+    after: {
+      cat:  { cat: "alt", est: "ok", ent: "ok", fro: "ok" },
+      est:  { cat: "ok", est: "alt", ent: "ok", fro: "ok" },
+      ent:  { cat: "ok", est: "ok", ent: "alt", fro: "alt" },
+      forn: { cat: "ok", est: "ok", ent: "ok", fro: "alt" }
+    }
+  };
+  const WHY = {
+    before: {
+      cat: "O campo é compartilhado: estoque e entrega também lêem \"titulo\" (etiquetas, romaneio) e quebram junto.",
+      est: "O saldo deixa de ser um número. O catálogo, que decidia a vitrine por \"disponivel\", precisa ser revisto.",
+      ent: "O peso muda de significado. Catálogo e estoque não usam o campo, mas compartilham a classe e precisam de novos testes.",
+      forn: "Sem uma fronteira, o código 7 chega até o catálogo e vaza para os outros módulos que usam a mesma classe."
+    },
+    after: {
+      cat: "O nome é um detalhe do modelo do Catálogo. O fato publicado (LivroPublicado) não mudou, então ninguém mais percebe.",
+      est: "Saldo por depósito é um assunto do Estoque. A vitrine do catálogo não depende dele.",
+      ent: "A regra de embalagem mora na tradução da entrega (Traducoes.paraEntrega) e no Volume. O catálogo não sabe o que é embalagem.",
+      forn: "O formato do fornecedor termina na camada anticorrupção. Ela traduz ou recusa; o catálogo só vê um Livro."
+    }
+  };
+  let impl = "before", chg = "cat";
+  function render() {
+    document.querySelectorAll("[data-impl]").forEach(b => b.setAttribute("aria-pressed", b.dataset.impl === impl));
+    document.querySelectorAll("[data-chg]").forEach(b => b.setAttribute("aria-pressed", b.dataset.chg === chg));
+    const t = TOUCH[impl][chg];
+    const keys = Object.keys(NAMES);
+    $("boxes").innerHTML = keys.map(k => {
+      const s = t[k], cls = s === "alt" ? (impl === "before" ? "bad" : "sel") : s === "ret" ? "" : s === "ok" ? "ok" : "";
+      const style = s === "ret" ? ' style="border-color:var(--warn);background:var(--warn-soft)"' : s === "na" ? ' style="opacity:.55"' : "";
+      return '<div class="mod ' + cls + '"' + style + '><strong>' + NAMES[k] + '</strong><br>' + LABEL[s] + "</div>";
+    }).join("");
+    const n = keys.filter(k => t[k] === "alt" || t[k] === "ret").length;
+    $("count").textContent = n + " de " + (impl === "before" ? 3 : 4);
+    $("why").textContent = WHY[impl][chg];
+    const v = $("verdict");
+    v.className = "verdict " + (n > 1 ? "bad" : "ok");
+    v.textContent = n > 1 ? "💥 " + n + " partes afetadas por uma mudança que era de uma só." : "✓ A mudança fica no lugar a que ela pertence.";
+  }
+  document.querySelectorAll("[data-impl]").forEach(b => b.addEventListener("click", () => { impl = b.dataset.impl; render(); }));
+  document.querySelectorAll("[data-chg]").forEach(b => b.addEventListener("click", () => { chg = b.dataset.chg; render(); }));
+  render();
+})();
+
+</script>
+</html>

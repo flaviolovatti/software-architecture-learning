@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DDD tático: agregados · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html" aria-current="page">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 02</span>
+  <h1>DDD tático: agregados</h1>
+  <p class="lede">Um agregado é um grupo de objetos que muda junto e guarda uma regra que nunca pode quebrar. Só a raiz fica visível de fora, e ela é o único caminho para mudar o estado.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Dois compradores, o último ingresso, e o que cada modelo faz com isso</h2>
+  <p class="hint">Mude quantos já foram vendidos e quanto cada pessoa compra. Em vermelho, o que o modelo anêmico deixa passar.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Modelo</span>
+    <div class="seg" id="impl">
+      <button data-impl="before" aria-pressed="true">Anêmico: regra no serviço</button>
+      <button data-impl="after" aria-pressed="false">Agregado com versão</button>
+    </div></div>
+  <div class="controls" style="flex:1">
+    <div class="control"><label for="v">Já vendidos (capacidade 100) <output id="vo"></output></label><input id="v" type="range" min="90" max="99" value="98"></div>
+    <div class="control"><label for="qa">Ana compra <output id="qao"></output></label><input id="qa" type="range" min="1" max="4" value="2"></div>
+    <div class="control"><label for="qb">Bruno compra <output id="qbo"></output></label><input id="qb" type="range" min="1" max="4" value="2"></div>
+  </div>
+</div>
+<p class="hint">Sequência fixa: Ana lê, Bruno lê, Bruno grava, Ana grava. É o pior caso de duas requisições simultâneas.</p>
+<div class="board">
+  <div class="card"><h3>Linha do tempo <span id="ver"></span></h3><ol id="steps" class="plain" style="max-width:none"></ol></div>
+  <div class="card"><h3>Resultado</h3>
+    <table class="quotes"><tbody id="tab"></tbody></table>
+    <div class="verdict" id="verdict"></div></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: a regra mora no serviço e o objeto é só dados</h2>
+  <p><code>EventoAnemico</code> tem getters e setters, e o <code>ServicoDeVendaAnemico</code> faz tudo: lê, confere a capacidade e grava por cima. Dois problemas aparecem juntos.</p>
+  <p>O primeiro é que qualquer outro serviço pode chamar <code>setVendidos</code> e pular a regra. O segundo é que a conferência e a gravação são separadas no tempo: quando duas pessoas chegam juntas, as duas passam na conferência e a última gravação apaga a anterior.</p>
+  <div class="codecol"><span class="file-tag">ANTES · ServicoDeVendaAnemico.java</span><pre><code>/** @param entreLeituraEGravacao simula outra requisição que chega entre a nossa leitura e a nossa gravação */
+<span class="k">public</span> <span class="k">void</span> comprar(<span class="k">String</span> eventoId, <span class="k">int</span> quantidade, Runnable entreLeituraEGravacao) {
+    EventoAnemico evento = ler(eventoId);                                 <span class="c">  // 1. lê</span>
+    <span class="k">if</span> (quantidade &lt; 1 || quantidade &gt; 4) <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("de 1 a 4 ingressos por compra");
+    <span class="k">if</span> (evento.getVendidos() + quantidade &gt; evento.getCapacidade())       <span class="c">  // 2. confere a regra</span>
+        <span class="k">throw</span> <span class="k">new</span> IllegalStateException("esgotado");
+    entreLeituraEGravacao.run();                                          <span class="c">  // (outra pessoa compra aqui)</span>
+    evento.setVendidos(evento.getVendidos() + quantidade);                <span class="c">  // 3. grava por cima</span>
+    tabela.put(eventoId, evento);
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Uma fronteira de consistência, um caminho de entrada</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 330" role="img" aria-label="Agregado Evento com a raiz, o objeto de valor e os eventos; fora dele o serviço e o repositório">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="270" y="30" width="270" height="200" rx="14" class="box-accent" stroke-dasharray="7 5"/>
+  <text x="285" y="52" class="t-accent">AGREGADO: FRONTEIRA DE CONSISTÊNCIA</text>
+  <rect x="295" y="70" width="220" height="86" rx="10" class="box"/>
+  <text x="405" y="96" text-anchor="middle" class="t-title">Evento</text><text x="405" y="113" text-anchor="middle" class="t-stereo">raiz do agregado</text>
+  <text x="405" y="135" text-anchor="middle" class="t-mono">comprar(Quantidade, comprador)</text>
+  <rect x="295" y="170" width="105" height="40" rx="8" class="box-soft"/><text x="347" y="195" text-anchor="middle" class="t-mono">Quantidade</text>
+  <rect x="412" y="170" width="103" height="40" rx="8" class="box-soft"/><text x="463" y="195" text-anchor="middle" class="t-mono">versão lida</text>
+  <rect x="20" y="70" width="170" height="60" rx="10" class="box-soft"/><text x="105" y="96" text-anchor="middle" class="t-title">ServicoDeVenda</text><text x="105" y="114" text-anchor="middle" class="t-stereo">serviço de aplicação</text>
+  <rect x="20" y="170" width="170" height="60" rx="10" class="box-soft"/><text x="105" y="196" text-anchor="middle" class="t-title">RepositorioDeEventos</text><text x="105" y="214" text-anchor="middle" class="t-stereo">um por agregado, com versão</text>
+  <rect x="600" y="70" width="160" height="60" rx="10" class="box-ok"/><text x="680" y="96" text-anchor="middle" class="t-title">EventoDeDominio</text><text x="680" y="114" text-anchor="middle" class="t-stereo">fatos, no passado</text>
+  <rect x="600" y="170" width="160" height="60" rx="10" class="box-soft"/><text x="680" y="196" text-anchor="middle" class="t-title">Quem reage</text><text x="680" y="214" text-anchor="middle" class="t-stereo">e-mail, relatório, fila</text>
+  <path d="M190 100 H293" class="edge" marker-end="url(#ar)"/><text x="240" y="92" text-anchor="middle" class="t-small">pede</text>
+  <path d="M105 130 V168" class="edge" marker-end="url(#ar)"/><text x="115" y="152" class="t-small">carrega e grava</text>
+  <path d="M190 200 H268" class="edge" marker-end="url(#ar)"/>
+  <path d="M515 100 H598" class="edge-dash" marker-end="url(#ar)"/><text x="556" y="92" text-anchor="middle" class="t-small">gera</text>
+  <path d="M680 130 V168" class="edge-dash" marker-end="url(#ar)"/>
+  <text x="20" y="275" class="t-bad">Só a raiz é acessível de fora: não existe setVendidos().</text>
+  <text x="20" y="297" class="t-ok">Uma transação grava um agregado: a versão detecta quem chegou depois.</text>
+</svg>
+</div><figcaption>A linha tracejada é o agregado. Fora dela só se conhece a raiz <code>Evento</code>. O repositório carrega e grava o agregado inteiro e confere a versão, e o serviço de aplicação não tem regra de negócio.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: a raiz protege a regra e o repositório protege a versão</h2>
+  <p><code>Evento.comprar</code> é o único jeito de aumentar os vendidos, e já decide se cabe. <code>Quantidade</code> é um objeto de valor que nasce válido. Cada compra acumula um fato de domínio, que só é publicado depois de gravar.</p>
+  <p>O repositório compara a versão lida com a versão gravada. Se alguém gravou antes, o conflito volta ao serviço, que relê o agregado e deixa a regra decidir de novo.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Evento.java</span><pre><code>/**
+ * Raiz do agregado. Guarda a regra "nunca vender mais do que a capacidade" e é o único caminho
+ * para mudar o número de vendidos: não existe setVendidos().
+ */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> Evento {
+
+    <span class="k">private</span> <span class="k">final</span> <span class="k">String</span> id;
+    <span class="k">private</span> <span class="k">final</span> <span class="k">int</span> capacidade;
+    <span class="k">private</span> <span class="k">int</span> vendidos;
+    <span class="k">private</span> <span class="k">final</span> <span class="k">int</span> versaoLida;                                 <span class="c">  // para a checagem otimista no repositório</span>
+    <span class="k">private</span> <span class="k">final</span> List&lt;EventoDeDominio&gt; pendentes = <span class="k">new</span> ArrayList&lt;&gt;();
+
+    <span class="k">private</span> Evento(<span class="k">String</span> id, <span class="k">int</span> capacidade, <span class="k">int</span> vendidos, <span class="k">int</span> versaoLida) {
+        <span class="k">this</span>.id = id;
+        <span class="k">this</span>.capacidade = capacidade;
+        <span class="k">this</span>.vendidos = vendidos;
+        <span class="k">this</span>.versaoLida = versaoLida;
+    }
+
+    <span class="k">public</span> <span class="k">static</span> Evento novo(<span class="k">String</span> id, <span class="k">int</span> capacidade, <span class="k">int</span> vendidos) {
+        <span class="k">return</span> <span class="k">new</span> Evento(id, capacidade, vendidos, 0);
+    }
+
+    <span class="k">public</span> <span class="k">void</span> comprar(Quantidade quantidade, <span class="k">String</span> comprador) {
+        <span class="k">if</span> (vendidos + quantidade.valor() &gt; capacidade)
+            <span class="k">throw</span> <span class="k">new</span> IllegalStateException("só restam " + (capacidade - vendidos) + " ingresso(s)");
+        vendidos += quantidade.valor();
+        pendentes.add(<span class="k">new</span> EventoDeDominio.IngressosVendidos(id, comprador, quantidade.valor()));
+        <span class="k">if</span> (vendidos == capacidade) pendentes.add(<span class="k">new</span> EventoDeDominio.EventoEsgotado(id));
+    }
+
+    <span class="k">public</span> <span class="k">String</span> id() { <span class="k">return</span> id; }
+    <span class="k">public</span> <span class="k">int</span> vendidos() { <span class="k">return</span> vendidos; }
+    <span class="k">public</span> <span class="k">int</span> capacidade() { <span class="k">return</span> capacidade; }
+    <span class="k">int</span> versaoLida() { <span class="k">return</span> versaoLida; }
+
+    /** Entrega os fatos acumulados e esvazia a lista; quem chama publica depois de gravar. */
+    List&lt;EventoDeDominio&gt; retirarEventos() {
+        List&lt;EventoDeDominio&gt; copia = List.copyOf(pendentes);
+        pendentes.clear();
+        <span class="k">return</span> copia;
+    }
+
+    Evento reconstituir(<span class="k">int</span> versao) {
+        <span class="k">return</span> <span class="k">new</span> Evento(id, capacidade, vendidos, versao);
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">RepositorioDeEventos.java</span><pre><code>/** Grava só se ninguém gravou antes; devolve os fatos para publicar depois do commit. */
+<span class="k">public</span> List&lt;EventoDeDominio&gt; salvar(Evento e) {
+    <span class="k">if</span> (versoes.get(e.id()) != e.versaoLida()) <span class="k">throw</span> <span class="k">new</span> ConflitoDeVersao(e.id());
+    <span class="k">int</span> nova = e.versaoLida() + 1;
+    List&lt;EventoDeDominio&gt; fatos = e.retirarEventos();
+    tabela.put(e.id(), e.reconstituir(nova));
+    versoes.put(e.id(), nova);
+    <span class="k">return</span> fatos;
+}</code></pre></div><div class="codecol"><span class="file-tag">ServicoDeVenda.java</span><pre><code><span class="k">public</span> <span class="k">void</span> comprar(<span class="k">String</span> eventoId, <span class="k">String</span> comprador, <span class="k">int</span> quantidade, Runnable entreLeituraEGravacao) {
+    Runnable passo = entreLeituraEGravacao;
+    <span class="k">for</span> (<span class="k">int</span> tentativa = 1; ; tentativa++) {
+        Evento evento = repositorio.buscar(eventoId);                   <span class="c">  // lê, já com a versão</span>
+        evento.comprar(<span class="k">new</span> Quantidade(quantidade), comprador);          <span class="c">  // a regra roda no agregado</span>
+        passo.run();                                                    <span class="c">  // (outra pessoa compra aqui, na 1ª tentativa)</span>
+        passo = () -&gt; { };
+        <span class="k">try</span> {
+            repositorio.salvar(evento).forEach(publicador);             <span class="c">  // grava e só então publica</span>
+            <span class="k">return</span>;
+        } <span class="k">catch</span> (ConflitoDeVersao e) {
+            <span class="k">if</span> (tentativa == 3) <span class="k">throw</span> e;                                <span class="c">  // 2ª leitura já vê o estado novo</span>
+        }
+    }
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="md-h">
+  <span class="eyebrow">Java moderno</span>
+  <h2 id="md-h">Fatos como records selados</h2>
+  <p>Os eventos de domínio são <code>record</code>s dentro de uma interface <code>sealed</code>. Quem reage escreve um <code>switch</code> sem <code>default</code>: se um tipo novo de fato for criado, o compilador mostra todos os handlers que precisam tratá-lo.</p>
+  <div class="codecol"><span class="file-tag">EventoDeDominio.java</span><pre><code>/** Fatos que aconteceram no domínio, no passado. Records selados: o compilador confere o <span class="k">switch</span> dos handlers. */
+<span class="k">public</span> <span class="k">sealed</span> <span class="k">interface</span> EventoDeDominio {
+
+    <span class="k">record</span> IngressosVendidos(<span class="k">String</span> eventoId, <span class="k">String</span> comprador, <span class="k">int</span> quantidade) <span class="k">implements</span> EventoDeDominio {
+    }
+
+    <span class="k">record</span> EventoEsgotado(<span class="k">String</span> eventoId) <span class="k">implements</span> EventoDeDominio {
+    }
+
+    /** Um handler que reage a cada tipo de fato; esquecer um tipo é erro de compilação. */
+    <span class="k">static</span> <span class="k">String</span> descrever(EventoDeDominio e) {
+        <span class="k">return</span> <span class="k">switch</span> (e) {
+            <span class="k">case</span> IngressosVendidos v -&gt; v.comprador() + " comprou " + v.quantidade() + " ingresso(s)";
+            <span class="k">case</span> EventoEsgotado x -&gt; "o evento " + x.eventoId() + " esgotou";
+        };
+    }
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>CRUD sem regra</h3><p>Um cadastro de contatos não tem invariante para proteger. Um agregado ali só acrescenta cerimônia sobre um registro com getters e setters.</p></div><div class="note warn"><h3>Agregados grandes demais</h3><p>Se o agregado carrega milhares de objetos, toda gravação trava e conflita com todas as outras. Prefira agregados pequenos que se referem uns aos outros por id.</p></div><div class="note bad"><h3>O que o padrão não resolve</h3><p>Uma regra que atravessa dois agregados (por exemplo, o saldo de um cliente e o estoque de um evento) não fica protegida por uma transação só. Aí entram consistência eventual, saga e compensação.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Existe um número ou um estado que nunca pode ficar errado (capacidade, saldo, estoque, ciclo de vida) e mais de um caminho de código consegue mexer nele.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Repository (exemplo 24 do design-pattern-learning)</td><td>O repositório de um agregado carrega e grava o conjunto inteiro, e é onde a versão é conferida.</td></tr><tr><td>Locking otimista e pessimista</td><td>A versão desta demo é locking otimista: ninguém espera, e quem chega atrasado relê. O pessimista trava a linha e serve quando o conflito é frequente.</td></tr><tr><td>Event Sourcing (system-design-learning)</td><td>Guarda os fatos como fonte da verdade em vez do estado atual. Aqui os fatos são só um aviso para quem quiser reagir.</td></tr><tr><td>Saga (system-design-learning)</td><td>É o caminho quando a regra atravessa agregados ou serviços e uma transação só não basta.</td></tr><tr><td>Bounded context (exemplo 03)</td><td>Define em que parte do sistema este modelo e esta linguagem valem.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>O que é um agregado?</summary><p>Um grupo de objetos tratado como unidade para mudanças de dados. Tem uma raiz, que é o único ponto de entrada, e uma fronteira de consistência: tudo que está dentro respeita as regras a cada gravação.</p></details><details><summary>Entidade ou objeto de valor?</summary><p>Entidade tem identidade e muda ao longo do tempo (o evento é o mesmo mesmo com vendidos diferentes). Objeto de valor é definido pelos seus valores, é imutável e substituível (uma quantidade de 2 é igual a qualquer outra quantidade de 2).</p></details><details><summary>Por que não existe setVendidos?</summary><p>Porque o setter permite pular a regra. Com um método de negócio (<code>comprar</code>), a regra é a única forma de mudar o estado, e o nome do método diz a intenção.</p></details><details><summary>Como lidar com dois comprando ao mesmo tempo?</summary><p>Com uma versão no agregado: quem grava com uma versão velha recebe um conflito e relê. O retry reaplica a regra no estado atual, em vez de sobrescrever.</p></details><details><summary>Para que servem eventos de domínio?</summary><p>Para contar o que aconteceu sem o agregado conhecer quem se interessa: e-mail, relatório, outro contexto. São publicados depois da gravação, para não anunciar algo que acabou não acontecendo.</p></details><details><summary>Posso gravar dois agregados na mesma transação?</summary><p>Dá para fazer, mas costuma ser sinal de que a fronteira está errada. A recomendação é uma transação por agregado e consistência eventual entre eles.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=2
+./mvnw -q compile exec:java -Dexec.args=aggregate</pre>
+  <p class="hint">Cenários: modelo anêmico, agregado, invariantes e eventos. Saída real da demo:</p>
+  <pre class="where">====================================================================
+1. Modelo anêmico: dois compradores, restam 2 ingressos, vendem-se 4
+====================================================================
+  ingressos entregues: 4 → de fato 102 vendidos para capacidade 100
+  o contador do banco diz 100: a gravação da Ana sobrescreveu a do Bruno e ninguém recebeu erro.
+
+==================================================================
+2. Agregado com versão: o mesmo cruzamento termina de forma segura
+==================================================================
+  Ana tentou gravar com leitura velha, o conflito foi detectado e ela releu: só restam 0 ingresso(s)
+  vendidos = 100 de 100
+  fato publicado: Bruno comprou 3 ingresso(s)
+  fato publicado: o evento show esgotou
+
+===================================================================
+3. As regras moram no objeto: não há caminho para o estado inválido
+===================================================================
+  Quantidade(5) → de 1 a 4 ingressos por compra
+  comprar 3 com 8 de 10 → só restam 2 ingresso(s)
+  comprar 2 → vendidos = 10 de 10 (setVendidos não existe, só comprar)
+
+==========================================================================
+4. Eventos de domínio: o agregado conta o que aconteceu, quem quiser reage
+==========================================================================
+  Davi comprou 3 ingresso(s)                                   IngressosVendidos[eventoId=peça, comprador=Davi, quantidade=3]
+  Eva comprou 1 ingresso(s)                                    IngressosVendidos[eventoId=peça, comprador=Eva, quantidade=1]
+  o evento peça esgotou                                        EventoEsgotado[eventoId=peça]</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  let impl = "before";
+  const CAP = 100;
+  function run() {
+    const v0 = +$("v").value, qa = +$("qa").value, qb = +$("qb").value;
+    $("vo").textContent = v0; $("qao").textContent = qa; $("qbo").textContent = qb;
+    document.querySelectorAll("[data-impl]").forEach(b => b.setAttribute("aria-pressed", b.dataset.impl === impl));
+    const steps = []; let delivered = 0;
+    let db = { v: v0, ver: 0 };
+    const readA = { ...db }, readB = { ...db };
+    steps.push("Ana lê: " + readA.v + " vendidos" + (impl === "after" ? ", versão " + readA.ver : ""));
+    const okA = readA.v + qa <= CAP;
+    steps.push(okA ? "Ana confere a regra: cabe (" + readA.v + " + " + qa + " ≤ 100)" : "Ana confere a regra: esgotado, recusa");
+    steps.push("Bruno lê: " + readB.v + " vendidos" + (impl === "after" ? ", versão " + readB.ver : ""));
+    const okB = readB.v + qb <= CAP;
+    steps.push(okB ? "Bruno confere a regra: cabe (" + readB.v + " + " + qb + " ≤ 100)" : "Bruno confere a regra: esgotado, recusa");
+    if (okB) { db = { v: readB.v + qb, ver: db.ver + 1 }; delivered += qb; steps.push("Bruno grava: " + db.v + " vendidos" + (impl === "after" ? ", versão " + db.ver : "")); }
+    if (okA) {
+      if (impl === "before") { db = { v: readA.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana grava por cima: " + db.v + " vendidos (sem saber do Bruno)"); }
+      else if (readA.ver !== db.ver) {
+        steps.push("Ana tenta gravar: versão " + readA.ver + " ≠ " + db.ver + ", conflito, ela relê");
+        if (db.v + qa <= CAP) { db = { v: db.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana confere de novo: cabe, grava " + db.v); }
+        else steps.push("Ana confere de novo: restam " + (CAP - db.v) + ", recusa a compra");
+      } else { db = { v: readA.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana grava: " + db.v); }
+    }
+    $("steps").innerHTML = steps.map(s => "<li>" + s + "</li>").join("");
+    const real = v0 + delivered;
+    $("tab").innerHTML = [["Ingressos entregues", delivered], ["Vendidos de fato", real], ["Contador no banco", db.v], ["Capacidade", CAP]]
+      .map(([k, n]) => "<tr><td>" + k + "</td><td class='n'>" + n + "</td></tr>").join("");
+    const over = real > CAP, lost = db.v !== real;
+    const v = $("verdict");
+    if (over || lost) { v.className = "verdict bad"; v.textContent = "💥 " + (over ? "Venderam " + (real - CAP) + " ingresso(s) a mais do que existem. " : "") + (lost ? "O contador perdeu uma venda." : ""); }
+    else { v.className = "verdict ok"; v.textContent = "✓ O contador bate com os ingressos entregues e a capacidade foi respeitada."; }
+    $("ver").textContent = impl === "after" ? "com versão" : "sem versão";
+  }
+  document.querySelectorAll("[data-impl]").forEach(b => b.addEventListener("click", () => { impl = b.dataset.impl; run(); }));
+  ["v", "qa", "qb"].forEach(i => $(i).addEventListener("input", run));
+  run();
+})();
+
+</script>
+</html>
