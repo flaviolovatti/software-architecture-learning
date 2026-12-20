@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Test doubles · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="testing">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html" aria-current="page">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 07</span>
+  <h1>Test doubles</h1>
+  <p class="lede">Um dublê é uma peça que ocupa o lugar de uma dependência num teste. Os cinco tipos têm papéis diferentes, e escolher o errado é a causa mais comum de teste que quebra quando o código é refatorado sem mudar o comportamento.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Escolha o dublê de cada dependência e veja o que o teste ganha ou perde</h2>
+  <p class="hint">Comece com tudo real e vá trocando. Depois marque a refatoração e veja qual escolha quebra quando só a ordem interna mudou.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Relógio</span>
+    <div class="seg" data-k="rel"><button data-v="real" aria-pressed="true">Real</button><button data-v="stub" aria-pressed="false">Stub (parado em 9h)</button></div></div>
+  <div><span class="group-label">Inscrições</span>
+    <div class="seg" data-k="ins"><button data-v="real" aria-pressed="true">Banco real</button><button data-v="fake" aria-pressed="false">Fake em memória</button><button data-v="mock" aria-pressed="false">Mock</button></div></div>
+  <div><span class="group-label">Mensageiro</span>
+    <div class="seg" data-k="men"><button data-v="real" aria-pressed="true">E-mail real</button><button data-v="spy" aria-pressed="false">Spy</button><button data-v="mock" aria-pressed="false">Mock</button></div></div>
+  <div class="checks"><label><input type="checkbox" id="ref"> aplicar a refatoração (auditoria antes do aviso)</label></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Como o teste se comporta</h3>
+    <table class="quotes"><tbody id="tab"></tbody></table></div>
+  <div class="card"><h3>Conclusão</h3><div class="verdict" id="verdict"></div><p class="hint" id="tip"></p></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o caso de uso cria o seu próprio relógio, banco e e-mail</h2>
+  <p>Com <code>LocalDateTime.now()</code>, uma lista estática e um contador de e-mails dentro do método, não há onde um teste possa trocar uma peça. O teste "a inscrição guarda o horário das 9h" não passa nunca, e cada execução deixa para trás uma linha no banco e um e-mail disparado.</p>
+  <p>O primeiro passo é dar ao caso de uso <strong>portas</strong> (interfaces pequenas) para as quatro dependências. A partir daí, cada teste escolhe o dublê que serve ao que ele quer provar.</p>
+  <div class="codecol"><span class="file-tag">ANTES · ConfirmarInscricaoAcoplada.java</span><pre><code><span class="k">public</span> Inscricao executar(<span class="k">String</span> aluno, <span class="k">String</span> curso) {
+    Inscricao inscricao = <span class="k">new</span> Inscricao(aluno, curso, LocalDateTime.now()); <span class="c">  // o relógio é o do sistema</span>
+    BANCO.add(inscricao);                                                    <span class="c">  // o banco é o único que existe</span>
+    emailsReais++;                                                           <span class="c">  // dispara e-mail de verdade</span>
+    <span class="k">return</span> inscricao;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Quatro portas, cinco tipos de dublê</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 360" role="img" aria-label="O caso de uso depende de quatro portas; cada teste escolhe um dublê para cada porta">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" class="mk-hollow"/></marker></defs>
+  <text x="20" y="22" class="t-accent">CASO DE USO</text><text x="285" y="22" class="t-accent">PORTAS</text><text x="545" y="22" class="t-accent">DUBLÊ NO TESTE</text>
+  <rect x="20" y="110" width="190" height="130" rx="14" class="box-accent"/>
+  <text x="115" y="148" text-anchor="middle" class="t-title">ConfirmarInscricao</text><text x="115" y="166" text-anchor="middle" class="t-stereo">sem new de infraestrutura</text>
+  <text x="115" y="196" text-anchor="middle" class="t-mono">executar(aluno, curso)</text><text x="115" y="214" text-anchor="middle" class="t-mono">jaInscrito(aluno, curso)</text>
+  <rect x="285" y="40" width="150" height="46" rx="10" class="box"/><text x="360" y="68" text-anchor="middle" class="t-title">Relogio</text>
+  <rect x="285" y="112" width="150" height="46" rx="10" class="box"/><text x="360" y="140" text-anchor="middle" class="t-title">Inscricoes</text>
+  <rect x="285" y="184" width="150" height="46" rx="10" class="box"/><text x="360" y="212" text-anchor="middle" class="t-title">Mensageiro</text>
+  <rect x="285" y="256" width="150" height="46" rx="10" class="box"/><text x="360" y="284" text-anchor="middle" class="t-title">Auditoria</text>
+  <path d="M210 150 L283 66" class="edge" marker-end="url(#ar)"/><path d="M210 165 L283 135" class="edge" marker-end="url(#ar)"/>
+  <path d="M210 190 L283 205" class="edge" marker-end="url(#ar)"/><path d="M210 210 L283 275" class="edge" marker-end="url(#ar)"/>
+  <rect x="545" y="40" width="215" height="46" rx="10" class="box-ok"/><text x="652" y="60" text-anchor="middle" class="t-title">STUB · RelogioStub</text><text x="652" y="76" text-anchor="middle" class="t-small">respostas prontas</text>
+  <rect x="545" y="112" width="215" height="46" rx="10" class="box-ok"/><text x="652" y="132" text-anchor="middle" class="t-title">FAKE · InscricoesFake</text><text x="652" y="148" text-anchor="middle" class="t-small">funciona, só que simples</text>
+  <rect x="545" y="184" width="215" height="46" rx="10" class="box-ok"/><text x="652" y="204" text-anchor="middle" class="t-title">SPY · MensageiroSpy</text><text x="652" y="220" text-anchor="middle" class="t-small">guarda o que recebeu</text>
+  <rect x="545" y="256" width="215" height="46" rx="10" class="box-soft"/><text x="652" y="276" text-anchor="middle" class="t-title">DUMMY · AuditoriaDummy</text><text x="652" y="292" text-anchor="middle" class="t-small">ocupa o lugar, nunca é usado</text>
+  <path d="M545 63 H437" class="edge-dash" marker-end="url(#ah)"/><path d="M545 135 H437" class="edge-dash" marker-end="url(#ah)"/>
+  <path d="M545 207 H437" class="edge-dash" marker-end="url(#ah)"/><path d="M545 279 H437" class="edge-dash" marker-end="url(#ah)"/>
+  <rect x="545" y="318" width="215" height="30" rx="8" style="fill:var(--warn-soft);stroke:var(--warn);stroke-width:1.5"/><text x="652" y="338" text-anchor="middle" class="t-mono">MOCK · ComGravador (Mensageiro, Inscricoes)</text>
+  <text x="20" y="330" class="t-small">tracejado = implementa a porta</text>
+</svg>
+</div><figcaption>O caso de uso depende das portas. Em produção, cada porta tem uma implementação real. No teste, cada porta recebe o dublê que combina com o que está sendo provado.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: cada dublê com o seu papel</h2>
+  <p><strong>Dummy</strong> ocupa um parâmetro que o teste não usa, e quebra se for usado. <strong>Stub</strong> devolve respostas prontas. <strong>Fake</strong> é uma implementação de verdade, só que simples. <strong>Spy</strong> funciona e guarda o que recebeu para o teste conferir depois. <strong>Mock</strong> traz expectativas sobre a conversa e reprova quando ela é diferente.</p>
+  <p>O ponto central é a diferença entre conferir o <em>resultado</em> (estado, com fake e spy) e conferir a <em>conversa</em> (interação, com mock). O primeiro sobrevive a refatorações; o segundo, não.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Dubles.java</span><pre><code>/** Os cinco tipos de dublê, cada um com um papel diferente no teste. */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> Dubles {
+
+    <span class="k">private</span> Dubles() {
+    }
+
+    /** DUMMY: preenche um parâmetro que o teste não usa. Se alguém chamar, o teste quebra de propósito. */
+    <span class="k">public</span> <span class="k">static</span> <span class="k">final</span> <span class="k">class</span> AuditoriaDummy <span class="k">implements</span> Auditoria {
+        @Override
+        <span class="k">public</span> <span class="k">void</span> registrar(<span class="k">String</span> evento) {
+            <span class="k">throw</span> <span class="k">new</span> AssertionError("este teste não deveria auditar nada");
+        }
+    }
+
+    /** STUB: devolve respostas prontas. Aqui, um relógio parado. */
+    <span class="k">public</span> <span class="k">static</span> <span class="k">final</span> <span class="k">class</span> RelogioStub <span class="k">implements</span> Relogio {
+        <span class="k">private</span> <span class="k">final</span> LocalDateTime fixo;
+
+        <span class="k">public</span> RelogioStub(LocalDateTime fixo) {
+            <span class="k">this</span>.fixo = fixo;
+        }
+
+        @Override
+        <span class="k">public</span> LocalDateTime agora() {
+            <span class="k">return</span> fixo;
+        }
+    }
+
+    /** FAKE: uma implementação que funciona de verdade, só que mais simples (em memória, sem banco). */
+    <span class="k">public</span> <span class="k">static</span> <span class="k">final</span> <span class="k">class</span> InscricoesFake <span class="k">implements</span> Inscricoes {
+        <span class="k">private</span> <span class="k">final</span> List&lt;Inscricao&gt; guardadas = <span class="k">new</span> ArrayList&lt;&gt;();
+        <span class="k">private</span> <span class="k">final</span> <span class="k">boolean</span> recusaDuplicada;
+
+        <span class="k">public</span> InscricoesFake(<span class="k">boolean</span> recusaDuplicada) {
+            <span class="k">this</span>.recusaDuplicada = recusaDuplicada;
+        }
+
+        @Override
+        <span class="k">public</span> <span class="k">boolean</span> existe(<span class="k">String</span> aluno, <span class="k">String</span> curso) {
+            <span class="k">return</span> guardadas.stream().anyMatch(i -&gt; i.aluno().equals(aluno) &amp;&amp; i.curso().equals(curso));
+        }
+
+        @Override
+        <span class="k">public</span> <span class="k">void</span> salvar(Inscricao inscricao) {
+            <span class="k">if</span> (recusaDuplicada &amp;&amp; existe(inscricao.aluno(), inscricao.curso())) <span class="k">throw</span> <span class="k">new</span> IllegalStateException("duplicada");
+            guardadas.add(inscricao);
+        }
+
+        @Override
+        <span class="k">public</span> <span class="k">int</span> total() {
+            <span class="k">return</span> guardadas.size();
+        }
+    }
+
+    /** SPY: funciona (ou finge) e, além disso, guarda o que recebeu para o teste conferir depois. */
+    <span class="k">public</span> <span class="k">static</span> <span class="k">final</span> <span class="k">class</span> MensageiroSpy <span class="k">implements</span> Mensageiro {
+        <span class="k">public</span> <span class="k">final</span> List&lt;<span class="k">String</span>&gt; enviados = <span class="k">new</span> ArrayList&lt;&gt;();
+
+        @Override
+        <span class="k">public</span> <span class="k">void</span> enviar(<span class="k">String</span> para, <span class="k">String</span> assunto) {
+            enviados.add(para + " | " + assunto);
+        }
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">ComGravador.java</span><pre><code>/**
+ * MOCK: um dublê que carrega expectativas sobre COMO foi chamado. O teste não olha o resultado, olha a conversa:
+ * quais métodos, em que ordem. É útil quando a interação é o resultado (enviar um e-mail), e frágil quando não é.
+ */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> ComGravador {
+
+    <span class="k">private</span> ComGravador() {
+    }
+
+    <span class="k">public</span> <span class="k">static</span> Inscricoes inscricoes(Inscricoes real, Gravador g) {
+        <span class="k">return</span> <span class="k">new</span> Inscricoes() {
+            <span class="k">public</span> <span class="k">boolean</span> existe(<span class="k">String</span> a, <span class="k">String</span> c) { g.anotar("inscricoes.existe"); <span class="k">return</span> real.existe(a, c); }
+            <span class="k">public</span> <span class="k">void</span> salvar(Inscricao i) { g.anotar("inscricoes.salvar"); real.salvar(i); }
+            <span class="k">public</span> <span class="k">int</span> total() { <span class="k">return</span> real.total(); }
+        };
+    }
+
+    <span class="k">public</span> <span class="k">static</span> Mensageiro mensageiro(Gravador g) {
+        <span class="k">return</span> (para, assunto) -&gt; g.anotar("mensageiro.enviar");
+    }
+
+    <span class="k">public</span> <span class="k">static</span> Auditoria auditoria(Gravador g) {
+        <span class="k">return</span> evento -&gt; g.anotar("auditoria.registrar");
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">ContratoDeInscricoes.java</span><pre><code>/**
+ * O mesmo conjunto de verificações roda contra o fake e contra a implementação "real".
+ * É o que garante que o fake não mente: se os dois divergem, o contrato diz onde.
+ */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> ContratoDeInscricoes {
+
+    <span class="k">private</span> ContratoDeInscricoes() {
+    }
+
+    <span class="k">public</span> <span class="k">static</span> List&lt;<span class="k">String</span>&gt; falhas(Supplier&lt;Inscricoes&gt; fabrica) {
+        List&lt;<span class="k">String</span>&gt; falhas = <span class="k">new</span> ArrayList&lt;&gt;();
+        LocalDateTime t = LocalDateTime.parse("2026-03-10T09:00");
+
+        Inscricoes a = fabrica.get();
+        a.salvar(<span class="k">new</span> Inscricao("Ana", "java", t));
+        <span class="k">if</span> (!a.existe("Ana", "java")) falhas.add("depois de salvar, existe() deve ser verdadeiro");
+        <span class="k">if</span> (a.existe("Ana", "sql")) falhas.add("existe() não deve confundir cursos");
+
+        Inscricoes b = fabrica.get();
+        b.salvar(<span class="k">new</span> Inscricao("Ana", "java", t));
+        <span class="k">try</span> {
+            b.salvar(<span class="k">new</span> Inscricao("Ana", "java", t));
+            falhas.add("salvar() deve recusar a inscrição duplicada");
+        } <span class="k">catch</span> (IllegalStateException esperado) {
+            <span class="c">// comportamento certo</span>
+        }
+        <span class="k">if</span> (b.total() != 1) falhas.add("depois de recusar a duplicada, total() deve continuar 1 (está " + b.total() + ")");
+        <span class="k">return</span> falhas;
+    }
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Mock em tudo</h3><p>Verificar a ordem de cada chamada transforma o teste numa cópia do código de produção. Qualquer refatoração o quebra, mesmo sem mudar o comportamento. Use mock quando a interação é o resultado (enviar um e-mail, publicar uma mensagem).</p></div><div class="note warn"><h3>Fake que mente</h3><p>Um fake que aceita o que o banco real recusaria faz o teste passar e a produção falhar. O contrato de teste executado contra os dois (cenário 4) é a defesa.</p></div><div class="note bad"><h3>O que os dublês não resolvem</h3><p>Eles isolam o caso de uso, mas não provam que a integração com o banco ou com o e-mail funciona. Isso pede poucos testes de integração, e testes de contrato para o que atravessa fronteiras.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>O teste precisa de relógio, banco, rede ou aleatoriedade, ou fica lento, ou falha de vez em quando sem que ninguém tenha mexido no código.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>As portas que permitem o dublê são as mesmas portas de saída do caso de uso.</td></tr><tr><td>Testes de contrato (exemplo 10)</td><td>Garantem que o dublê (ou o serviço simulado) se comporta como o real.</td></tr><tr><td>Property-based testing (exemplo 08)</td><td>Complementa os dublês: em vez de poucos exemplos escolhidos, muitos gerados.</td></tr><tr><td>Mutation testing (exemplo 09)</td><td>Mede se os asserts do teste realmente notam quando o código muda.</td></tr><tr><td>Mockito e similares</td><td>Bibliotecas que geram dublês (principalmente mocks e stubs) em vez de escrevê-los à mão.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>Qual a diferença entre stub, mock, spy, fake e dummy?</summary><p>Dummy ocupa um parâmetro e não é usado. Stub devolve respostas fixas. Fake é uma implementação simplificada que funciona. Spy registra o que recebeu para conferência posterior. Mock traz expectativas e falha se a interação for diferente.</p></details><details><summary>Teste de estado ou de interação?</summary><p>Prefira estado: confere o que o usuário veria. Interação serve quando a chamada é o próprio resultado, como o envio de um e-mail ou a publicação de um evento.</p></details><details><summary>Por que o teste com mock quebrou na refatoração?</summary><p>Porque ele conferia a ordem das chamadas, que é um detalhe de implementação. O comportamento visível era o mesmo, mas a conversa interna mudou.</p></details><details><summary>Quando usar um fake em vez de um stub?</summary><p>Quando o teste precisa que a dependência tenha comportamento coerente ao longo de várias chamadas (guardar e ler). O stub responde sempre igual, e o fake mantém estado.</p></details><details><summary>Como saber se o fake é confiável?</summary><p>Rodando o mesmo conjunto de verificações (contrato) contra o fake e contra a implementação real. Se os dois passam, o fake não mente sobre o que o teste usa.</p></details><details><summary>Preciso de uma biblioteca de mocks?</summary><p>Não é obrigatório. Escritos à mão, os dublês deixam o papel de cada um explícito. Bibliotecas ajudam a evitar o texto repetitivo, mas encorajam o uso de mock onde um fake seria mais sólido.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=7
+./mvnw -q compile exec:java -Dexec.args=test-doubles</pre>
+  <p class="hint">Cenários: caso de uso sem como testar, os cinco dublês, refatoração que quebra o mock e fake que mentia. Saída real da demo:</p>
+  <pre class="where">==============================================================
+1. Antes: o caso de uso cria o próprio relógio, banco e e-mail
+==============================================================
+  ✗ a inscrição guarda o horário das 9h → esperava 09:00 e veio a hora atual do sistema
+  o teste não consegue passar: o horário é o do sistema. Efeitos colaterais do teste: 1 e-mail real disparado, 1 linha no banco único.
+  passou = false
+
+=============================
+2. Cinco dublês, cinco papéis
+=============================
+  ✓ FAKE + STUB: a inscrição é guardada com o horário do relógio parado
+  ✓ SPY: o e-mail enviado pode ser conferido depois
+  ✓ DUMMY: a consulta não toca no relógio nem na auditoria, e o dummy garante isso
+  ✗ DUMMY acusa uma dependência escondida: um teste que passou o dummy e mandou executar → este teste não deveria auditar nada
+  (o último ✗ é proposital: executar() audita, e o dummy mostrou que o teste dependia disso sem dizer)
+
+========================================================================================
+3. Refatoração sem mudar o comportamento: o teste de estado passa, o de interação quebra
+========================================================================================
+
+── versão 1 ────────────────────────────────────────────────────
+  ✓ teste de ESTADO (fake + spy): inscreve e avisa uma vez
+  ✓ teste de ESTADO: recusa inscrição repetida
+  ✓ teste de INTERAÇÃO (mock): existe → salvar → enviar → registrar
+
+── versão 2 (refatorada: auditoria antes do aviso, sem a conferência prévia) 
+  ✓ teste de ESTADO (fake + spy): inscreve e avisa uma vez
+  ✓ teste de ESTADO: recusa inscrição repetida
+  ✗ teste de INTERAÇÃO (mock): existe → salvar → enviar → registrar → chamadas = [inscricoes.salvar, auditoria.registrar, mensageiro.enviar]
+
+========================================================================================
+4. O mesmo contrato contra o fake e contra o "banco": o fake que aceita duplicada é pego
+========================================================================================
+  fake ingênuo: [salvar() deve recusar a inscrição duplicada, depois de recusar a duplicada, total() deve continuar 1 (está 2)]
+  fake corrigido: cumpre o contrato
+  "banco" com unicidade: cumpre o contrato</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const sel = { rel: "real", ins: "real", men: "real" };
+  function row(nome, ok, texto) { return "<tr><td>" + nome + '</td><td><span class="pill ' + (ok ? "ok" : "bad") + '">' + (ok ? "sim" : "não") + '</span> <span class="why">' + texto + "</span></td></tr>"; }
+  function render() {
+    document.querySelectorAll(".seg[data-k]").forEach(g => g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === sel[g.dataset.k])));
+    const ref = $("ref").checked;
+    const deterministico = sel.rel === "stub";
+    const semEfeitos = sel.ins !== "real" && sel.men !== "real";
+    const rapido = sel.ins !== "real" && sel.men !== "real";
+    const ms = (sel.ins === "real" ? 250 : 1) + (sel.men === "real" ? 800 : 1) + 1;
+    const mocks = [sel.ins === "mock" ? "Inscrições" : null, sel.men === "mock" ? "Mensageiro" : null].filter(Boolean);
+    const sobrevive = !(ref && mocks.length);
+    $("tab").innerHTML =
+      row("Dá o mesmo resultado sempre", deterministico, deterministico ? "o horário é o do stub" : "o horário é o do sistema, muda a cada execução") +
+      row("Não deixa efeitos fora do teste", semEfeitos, semEfeitos ? "nada sai do processo" : "grava no banco compartilhado ou dispara e-mail de verdade") +
+      row("Roda em milissegundos", rapido, "~" + ms + " ms por teste") +
+      row("Sobrevive à refatoração", sobrevive, !ref ? "ainda não foi refatorado" : sobrevive ? "só confere o resultado, não a conversa" : mocks.join(" e ") + " (mock) confere a ordem das chamadas, que mudou");
+    const v = $("verdict");
+    const bons = [deterministico, semEfeitos, rapido, sobrevive].filter(Boolean).length;
+    v.className = "verdict " + (bons === 4 ? "ok" : bons >= 2 ? "" : "bad");
+    v.textContent = bons === 4 ? "✓ Teste determinístico, isolado, rápido e que não quebra por refatoração." : bons + " de 4 propriedades. " + (!deterministico ? "Comece parando o relógio. " : "") + (!semEfeitos ? "Troque banco e e-mail por fake e spy. " : "");
+    $("tip").textContent = sel.ins === "fake" ? "Lembre: o fake só vale se tiver o mesmo contrato do banco real (cenário 4 da demo)." : "";
+  }
+  document.querySelectorAll(".seg[data-k] button").forEach(b => b.addEventListener("click", () => { sel[b.parentElement.dataset.k] = b.dataset.v; render(); }));
+  $("ref").addEventListener("change", render);
+  render();
+})();
+
+</script>
+</html>

@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Property-based testing · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="testing">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html" aria-current="page">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 08</span>
+  <h1>Property-based testing</h1>
+  <p class="lede">Um teste por exemplo prova o que você pensou em testar. Um teste de propriedade afirma uma regra, gera centenas de entradas, e quando acha uma falha encolhe o caso até o menor possível. O bug que ninguém imaginou costuma aparecer no caso que ninguém escolheria.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Quantos exemplos escolhidos bastam para achar este bug?</h2>
+  <p class="hint">O merge abaixo perde um elemento quando as duas listas têm um valor igual. Rode os três exemplos e depois a propriedade, e veja a chance de cada estilo achar o bug.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Estilo de teste</span>
+    <div class="seg" data-k="modo"><button data-v="ex" aria-pressed="true">3 exemplos escolhidos</button><button data-v="prop" aria-pressed="false">Propriedade com casos gerados</button></div></div>
+  <div><span class="group-label">Casos gerados</span>
+    <div class="seg" data-k="n"><button data-v="1" aria-pressed="false">1</button><button data-v="10" aria-pressed="false">10</button><button data-v="100" aria-pressed="true">100</button><button data-v="1000" aria-pressed="false">1000</button></div></div>
+  <div class="actions"><button id="rodar" class="primary">Rodar com nova semente</button></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Resultado</h3><div class="verdict" id="verdict"></div><pre class="out" id="det"></pre></div>
+  <div class="card"><h3>Chance de achar o bug (400 sorteios simulados)</h3><table class="quotes"><tbody id="tab"></tbody></table>
+    <p class="hint">O bug só aparece quando as duas listas têm um valor igual. Aqui os valores vão de 0 a 30, então repetições são comuns e poucos casos já bastam. Com valores mais espalhados, seriam necessários muitos mais.</p></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: três exemplos verdes e um bug escondido</h2>
+  <p>O merge parece correto e os três exemplos passam. O defeito está no ramo dos valores iguais: ele avança os dois índices e escreve um só valor, e um elemento some. Para ver isso, alguém precisa lembrar de testar duplicatas.</p>
+  <p>O problema não é o autor ter esquecido. É que escolher exemplos só cobre o que já passou pela cabeça de quem escreve o teste.</p>
+  <div class="codecol"><span class="file-tag">ANTES · MesclarComBug.java</span><pre><code><span class="k">public</span> <span class="k">static</span> List&lt;Integer&gt; mesclar(List&lt;Integer&gt; a, List&lt;Integer&gt; b) {
+    List&lt;Integer&gt; saida = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">int</span> i = 0, j = 0;
+    <span class="k">while</span> (i &lt; a.size() &amp;&amp; j &lt; b.size()) {
+        <span class="k">if</span> (a.get(i) &lt; b.get(j)) {
+            saida.add(a.get(i++));
+        } <span class="k">else</span> <span class="k">if</span> (a.get(i) &gt; b.get(j)) {
+            saida.add(b.get(j++));
+        } <span class="k">else</span> {                    <span class="c">  // valores iguais: pega um e avança os dois</span>
+            saida.add(a.get(i++));
+            j++;
+        }
+    }
+    <span class="k">while</span> (i &lt; a.size()) saida.add(a.get(i++));
+    <span class="k">while</span> (j &lt; b.size()) saida.add(b.get(j++));
+    <span class="k">return</span> saida;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Gerar, verificar, encolher</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 250" role="img" aria-label="Gerar casos, avaliar a propriedade, encolher o contraexemplo e imprimir a semente">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="20" y="40" width="150" height="70" rx="12" class="box"/><text x="95" y="68" text-anchor="middle" class="t-title">Gerador</text><text x="95" y="88" text-anchor="middle" class="t-small">cria entradas</text>
+  <rect x="215" y="40" width="150" height="70" rx="12" class="box"/><text x="290" y="68" text-anchor="middle" class="t-title">Propriedade</text><text x="290" y="88" text-anchor="middle" class="t-small">vale para toda entrada</text>
+  <rect x="410" y="40" width="150" height="70" rx="12" class="box-accent"/><text x="485" y="68" text-anchor="middle" class="t-title">Falhou?</text><text x="485" y="88" text-anchor="middle" class="t-small">guarda o contraexemplo</text>
+  <rect x="605" y="40" width="155" height="70" rx="12" class="box-ok"/><text x="682" y="68" text-anchor="middle" class="t-title">Encolhedor</text><text x="682" y="88" text-anchor="middle" class="t-small">tira e reduz, repete</text>
+  <path d="M170 75 H213" class="edge" marker-end="url(#ar)"/><path d="M365 75 H408" class="edge" marker-end="url(#ar)"/><path d="M560 75 H603" class="edge" marker-end="url(#ar)"/>
+  <path d="M682 112 V160 H485 V112" class="edge-dash" marker-end="url(#ar)"/><text x="580" y="178" text-anchor="middle" class="t-small">candidato ainda falha? troca e repete</text>
+  <rect x="215" y="200" width="345" height="34" rx="8" class="box-soft"/><text x="388" y="222" text-anchor="middle" class="t-mono">mínimo: Par[a=[18], b=[18]]  semente=42</text>
+  <path d="M95 112 V217 H213" class="edge-dash" marker-end="url(#ar)"/><text x="40" y="150" class="t-small">semente fixa</text>
+</svg>
+</div><figcaption>A semente torna a execução reprodutível: a mesma semente gera os mesmos casos e o mesmo contraexemplo, o que permite investigar uma falha em outra máquina.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: uma propriedade, um gerador e um encolhedor</h2>
+  <p>A <strong>propriedade</strong> diz o que sempre vale: o resultado tem o tamanho da soma e é igual à união das duas listas, ordenada. Ela não cita nenhum valor. O <strong>gerador</strong> cria pares de listas e sabe propor versões menores. O <strong>encolhedor</strong> troca o caso que falhou por um menor que ainda falha, até não ter mais como reduzir.</p>
+  <p>O resultado é um contraexemplo que dá para ler: duas listas de um elemento, <code>[18]</code> e <code>[18]</code>, em vez de dezesseis números aleatórios.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Propriedade.java</span><pre><code>/** A propriedade devolve <span class="k">null</span> quando vale e uma mensagem quando falha. Exceção também conta como falha. */
+<span class="k">public</span> <span class="k">static</span> &lt;T&gt; Resultado&lt;T&gt; verificar(Gerador&lt;T&gt; g, Function&lt;T, <span class="k">String</span>&gt; propriedade, <span class="k">int</span> casos, <span class="k">long</span> semente) {
+    Random r = <span class="k">new</span> Random(semente);
+    <span class="k">for</span> (<span class="k">int</span> n = 1; n &lt;= casos; n++) {
+        T caso = g.gerar(r);
+        <span class="k">String</span> falha = avaliar(propriedade, caso);
+        <span class="k">if</span> (falha == <span class="k">null</span>) continue;
+
+        T atual = caso;
+        <span class="k">String</span> motivo = falha;
+        <span class="k">int</span> passos = 0;
+        <span class="k">boolean</span> achou = <span class="k">true</span>;
+        <span class="k">while</span> (achou) {                                <span class="c">  // encolhe enquanto algum candidato ainda falha</span>
+            achou = <span class="k">false</span>;
+            <span class="k">for</span> (T candidato : g.encolher(atual)) {
+                <span class="k">String</span> f = avaliar(propriedade, candidato);
+                <span class="k">if</span> (f != <span class="k">null</span>) {
+                    atual = candidato;
+                    motivo = f;
+                    passos++;
+                    achou = <span class="k">true</span>;
+                    break;
+                }
+            }
+        }
+        <span class="k">return</span> <span class="k">new</span> Resultado&lt;&gt;(<span class="k">false</span>, n, caso, atual, passos, motivo, semente);
+    }
+    <span class="k">return</span> <span class="k">new</span> Resultado&lt;&gt;(<span class="k">true</span>, casos, <span class="k">null</span>, <span class="k">null</span>, 0, <span class="k">null</span>, semente);
+}
+
+<span class="k">private</span> <span class="k">static</span> &lt;T&gt; <span class="k">String</span> avaliar(Function&lt;T, <span class="k">String</span>&gt; p, T caso) {
+    <span class="k">try</span> {
+        <span class="k">return</span> p.apply(caso);
+    } <span class="k">catch</span> (RuntimeException e) {
+        <span class="k">return</span> "lançou " + e;
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">Geradores.java</span><pre><code><span class="k">public</span> <span class="k">static</span> Gerador&lt;List&lt;Integer&gt;&gt; listaOrdenada(<span class="k">int</span> tamanhoMax, <span class="k">int</span> valorMax) {
+    <span class="k">return</span> <span class="k">new</span> Gerador&lt;&gt;() {
+        <span class="k">public</span> List&lt;Integer&gt; gerar(Random r) {
+            List&lt;Integer&gt; l = <span class="k">new</span> ArrayList&lt;&gt;();
+            <span class="k">for</span> (<span class="k">int</span> k = r.nextInt(tamanhoMax + 1); k &gt; 0; k--) l.add(r.nextInt(valorMax + 1));
+            Collections.sort(l);
+            <span class="k">return</span> l;
+        }
+
+        <span class="k">public</span> List&lt;List&lt;Integer&gt;&gt; encolher(List&lt;Integer&gt; v) {
+            List&lt;List&lt;Integer&gt;&gt; out = <span class="k">new</span> ArrayList&lt;&gt;();
+            <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; v.size(); k++) {        <span class="c">  // tira um elemento</span>
+                List&lt;Integer&gt; menor = <span class="k">new</span> ArrayList&lt;&gt;(v);
+                menor.remove(k);
+                out.add(menor);
+            }
+            <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; v.size(); k++) {        <span class="c">  // aproxima um valor de zero</span>
+                <span class="k">if</span> (v.get(k) &gt; 0) {
+                    List&lt;Integer&gt; menor = <span class="k">new</span> ArrayList&lt;&gt;(v);
+                    menor.set(k, v.get(k) / 2);
+                    Collections.sort(menor);
+                    out.add(menor);
+                }
+            }
+            <span class="k">return</span> out;
+        }
+    };
+}
+
+<span class="k">public</span> <span class="k">static</span> Gerador&lt;Par&gt; par(Gerador&lt;List&lt;Integer&gt;&gt; g) {
+    <span class="k">return</span> <span class="k">new</span> Gerador&lt;&gt;() {
+        <span class="k">public</span> Par gerar(Random r) {
+            <span class="k">return</span> <span class="k">new</span> Par(g.gerar(r), g.gerar(r));
+        }
+
+        <span class="k">public</span> List&lt;Par&gt; encolher(Par p) {
+            List&lt;Par&gt; out = <span class="k">new</span> ArrayList&lt;&gt;();
+            g.encolher(p.a()).forEach(a -&gt; out.add(<span class="k">new</span> Par(a, p.b())));
+            g.encolher(p.b()).forEach(b -&gt; out.add(<span class="k">new</span> Par(p.a(), b)));
+            <span class="k">return</span> out;
+        }
+    };
+}</code></pre></div><div class="codecol"><span class="file-tag">Propriedades.java</span><pre><code><span class="k">public</span> <span class="k">static</span> Function&lt;Par, <span class="k">String</span>&gt; doMerge(BiFunction&lt;List&lt;Integer&gt;, List&lt;Integer&gt;, List&lt;Integer&gt;&gt; mesclar) {
+    <span class="k">return</span> p -&gt; {
+        List&lt;Integer&gt; r = mesclar.apply(p.a(), p.b());
+
+        List&lt;Integer&gt; esperado = <span class="k">new</span> ArrayList&lt;&gt;(p.a());
+        esperado.addAll(p.b());
+        Collections.sort(esperado);
+
+        <span class="k">if</span> (r.size() != p.a().size() + p.b().size())
+            <span class="k">return</span> "o tamanho deveria ser " + (p.a().size() + p.b().size()) + " e foi " + r.size();
+        <span class="k">if</span> (!r.equals(esperado))
+            <span class="k">return</span> "devia ser " + esperado + " e foi " + r;    <span class="c">  // ordenado e com os mesmos elementos</span>
+        <span class="k">return</span> <span class="k">null</span>;
+    };
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Propriedade difícil de escrever</h3><p>Nem toda regra se resume a uma frase. Quando a propriedade repete a implementação, o teste só prova que o código é igual a si mesmo. Procure propriedades indiretas: inversa (decodificar o codificado), invariante (tamanho, ordem), comparação com uma versão lenta e óbvia.</p></div><div class="note warn"><h3>Gerador ruim, teste ruim</h3><p>Se o gerador quase nunca produz duplicatas ou listas vazias, o teste não chega aonde o bug mora. Meça a distribuição do que é gerado e force os casos de borda.</p></div><div class="note bad"><h3>Não substitui o exemplo</h3><p>Um exemplo documenta um caso de negócio com nome. A propriedade cobre o espaço de entradas. Os dois se completam.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Funções puras com regras claras: parsers, serializadores, ordenações, cálculos de dinheiro, máquinas de estado, estruturas de dados.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Test doubles (exemplo 07)</td><td>Dublês isolam as dependências; propriedades exploram a entrada. Combinam bem com um fake que respeita o contrato.</td></tr><tr><td>Mutation testing (exemplo 09)</td><td>Mede se os testes, inclusive os de propriedade, notam defeitos plantados.</td></tr><tr><td>Fuzzing</td><td>Parente próximo: gera entradas aleatórias para achar falhas, geralmente guiado por cobertura e sem uma propriedade explícita.</td></tr><tr><td>jqwik, QuickCheck, Hypothesis</td><td>Bibliotecas maduras que trazem geradores, encolhimento e reprodução por semente prontos.</td></tr><tr><td>Simulação determinística</td><td>A mesma ideia aplicada a sistemas inteiros, com tempo e falhas gerados a partir de uma semente.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>O que é uma propriedade?</summary><p>Uma afirmação que deve valer para toda entrada válida, como "o resultado do merge tem o tamanho da soma das listas". Ela não depende de valores específicos.</p></details><details><summary>Por que encolher o contraexemplo?</summary><p>Um caso aleatório de dezesseis números esconde a causa. O caso mínimo, duas listas de um elemento igual, aponta direto para o ramo dos valores iguais.</p></details><details><summary>Como reproduzir uma falha que apareceu na esteira?</summary><p>Pela semente impressa na falha. Com a mesma semente, o gerador produz os mesmos casos e o encolhedor chega ao mesmo mínimo.</p></details><details><summary>Quantos casos rodar?</summary><p>Cem a mil por propriedade em cada commit costuma bastar, e execuções mais longas à noite ampliam a busca. Depende do gerador: quanto mais raro o caso que revela o bug, mais casos são necessários.</p></details><details><summary>Como achar boas propriedades?</summary><p>Procure invariantes (o que nunca muda), inversas (codificar e decodificar), idempotência (aplicar duas vezes dá o mesmo) e comparação com uma implementação simples e lenta.</p></details><details><summary>Isso substitui testes unitários?</summary><p>Não. O exemplo documenta casos de negócio com nome, e a propriedade varre o espaço de entradas atrás do que ninguém imaginou.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=8
+./mvnw -q compile exec:java -Dexec.args=property-based</pre>
+  <p class="hint">Cenários: exemplos verdes com bug escondido, a propriedade achando e encolhendo, o código corrigido e a reprodução por semente. Saída real da demo:</p>
+  <pre class="where">========================================
+1. Três testes por exemplo, todos verdes
+========================================
+  ✓ [1,3] + [2,4] = [1, 2, 3, 4]
+  ✓ [] + [5] = [5]
+  ✓ [1,2,3] + [7,8] = [1, 2, 3, 7, 8]
+  os exemplos escolhidos tinham valores distintos, que é justamente o caso em que o bug não aparece.
+
+=======================================================================
+2. A propriedade: o resultado é a união ordenada, para qualquer entrada
+=======================================================================
+  ✗ falhou no caso 3 (semente 42)
+  caso que falhou:   Par[a=[18, 18, 24, 27], b=[4, 13, 17, 18, 20, 20, 21, 22, 22, 23, 25, 26]]
+  depois de encolher (14 passos): Par[a=[18], b=[18]]
+  motivo: o tamanho deveria ser 2 e foi 1
+
+=========================================================
+3. Com a correção, a mesma propriedade passa em mil casos
+=========================================================
+  ✓ valeu em 1000 casos gerados (semente 42)
+
+==========================================================
+4. A falha se reproduz: mesma semente, mesmo contraexemplo
+==========================================================
+  execução 1: Par[a=[18], b=[18]]
+  execução 2: Par[a=[18], b=[18]]
+  iguais = true (para investigar, rode com a semente 42 impressa na falha)</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const sel = { modo: "ex", n: "100" };
+  function mesclarBug(a, b) {
+    const s = []; let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] < b[j]) s.push(a[i++]); else if (a[i] > b[j]) s.push(b[j++]); else { s.push(a[i++]); j++; }
+    }
+    while (i < a.length) s.push(a[i++]); while (j < b.length) s.push(b[j++]); return s;
+  }
+  function rng(seed) { let x = seed >>> 0 || 1; return () => (x = (x * 1664525 + 1013904223) >>> 0) / 4294967296; }
+  const lista = r => { const l = []; for (let k = Math.floor(r() * 13); k > 0; k--) l.push(Math.floor(r() * 31)); return l.sort((x, y) => x - y); };
+  const falha = (a, b) => { const e = [...a, ...b].sort((x, y) => x - y); const o = mesclarBug(a, b); return o.length !== e.length || o.some((v, i) => v !== e[i]); };
+  function encolher(a, b) {
+    let cur = [a, b], mudou = true, passos = 0;
+    const cands = ([x, y]) => { const c = [];
+      x.forEach((_, i) => c.push([x.filter((_, k) => k !== i), y])); y.forEach((_, i) => c.push([x, y.filter((_, k) => k !== i)]));
+      x.forEach((v, i) => v > 0 && c.push([x.map((w, k) => k === i ? Math.floor(v / 2) : w).sort((p, q) => p - q), y]));
+      y.forEach((v, i) => v > 0 && c.push([x, y.map((w, k) => k === i ? Math.floor(v / 2) : w).sort((p, q) => p - q)])); return c; };
+    while (mudou) { mudou = false; for (const c of cands(cur)) if (falha(c[0], c[1])) { cur = c; passos++; mudou = true; break; } }
+    return { cur, passos };
+  }
+  function tentar(modo, n, seed) {
+    if (modo === "ex") return falha([1, 3], [2, 4]) || falha([], [5]) || falha([1, 2, 3], [7, 8]) ? { achou: true } : { achou: false };
+    const r = rng(seed);
+    for (let k = 1; k <= n; k++) { const a = lista(r), b = lista(r); if (falha(a, b)) return { achou: true, k, a, b, ...encolher(a, b) }; }
+    return { achou: false };
+  }
+  const chance = (modo, n) => { let ok = 0; for (let s = 1; s <= 400; s++) if (tentar(modo, n, s * 7919).achou) ok++; return Math.round(100 * ok / 400); };
+  function render(seed) {
+    document.querySelectorAll(".seg[data-k]").forEach(g => g.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === sel[g.dataset.k])));
+    $("n-note")?.remove();
+    const n = +sel.n, r = tentar(sel.modo, n, seed), v = $("verdict");
+    if (r.achou && sel.modo === "prop") {
+      v.className = "verdict bad"; v.textContent = "✗ Bug encontrado no caso " + r.k + " de " + n;
+      $("det").textContent = "caso que falhou: a=[" + r.a + "] b=[" + r.b + "]\nencolhido em " + r.passos + " passos: a=[" + r.cur[0] + "] b=[" + r.cur[1] + "]\nsemente " + seed;
+    } else {
+      v.className = "verdict ok"; v.textContent = "✓ Tudo verde" + (sel.modo === "ex" ? " (3 de 3)" : " em " + n + " casos");
+      $("det").textContent = sel.modo === "ex" ? "os exemplos têm valores distintos, então o bug nunca aparece" : "nenhum caso gerado tinha valores repetidos nas duas listas desta vez. Tente de novo ou use mais casos.";
+    }
+    $("tab").innerHTML = [["3 exemplos", "ex", 0], ["1 caso gerado", "prop", 1], ["10 casos", "prop", 10], ["100 casos", "prop", 100], ["1000 casos", "prop", 1000]].map(([t, m, k]) => {
+      const c = chance(m, k); return "<tr><td>" + t + '</td><td><span class="pill ' + (c >= 95 ? "ok" : c > 0 ? "" : "bad") + '">' + c + "%</span></td></tr>"; }).join("");
+  }
+  document.querySelectorAll(".seg[data-k] button").forEach(b => b.addEventListener("click", () => { sel[b.parentElement.dataset.k] = b.dataset.v; render(Math.floor(Math.random() * 1e6)); }));
+  $("rodar").addEventListener("click", () => render(Math.floor(Math.random() * 1e6)));
+  render(42);
+})();
+
+</script>
+</html>
