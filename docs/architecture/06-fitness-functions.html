@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fitness functions · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html" aria-current="page">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 06</span>
+  <h1>Fitness functions</h1>
+  <p class="lede">Uma regra de arquitetura que só existe num documento envelhece e é esquecida. Uma fitness function escreve a mesma regra como código, roda a cada commit e reprova o pull request que a quebra, com o motivo.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">O mesmo pull request, visto pela revisão e pela esteira</h2>
+  <p class="hint">Mexa nos controles para quebrar regras. A revisão manual pega o que aparece no diff; a esteira confere tudo, todas as vezes.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div class="controls" style="flex:1">
+    <div class="control"><label for="ln">Linhas da maior classe do PR <output id="lno"></output></label><input id="ln" type="range" min="100" max="1000" step="10" value="780"></div>
+    <div class="control"><label for="p95">Latência p95 medida <output id="p95o"></output></label><input id="p95" type="range" min="100" max="400" step="5" value="340"></div>
+  </div>
+  <div class="checks">
+    <label><input type="checkbox" id="dep" checked> o domínio passou a usar a infraestrutura</label>
+    <label><input type="checkbox" id="api" checked> um método público foi removido</label>
+    <label><input type="checkbox" id="aten"> revisor atento (olha as dependências)</label>
+  </div>
+</div>
+<div class="board">
+  <div class="card"><h3>O que cada um enxerga</h3>
+    <table class="quotes"><thead><tr><th>Regra</th><th>Revisão manual</th><th>Esteira</th></tr></thead><tbody id="tab"></tbody></table></div>
+  <div class="card"><h3>No fim das contas</h3>
+    <div class="facts" id="facts"></div>
+    <div class="verdict" id="verdict"></div></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: as regras estão no wiki e na memória de quem revisa</h2>
+  <p>O time tem cinco regras escritas. Num pull request com quatro delas quebradas, a revisão pega a que aparece no diff: um arquivo novo de 780 linhas. A dependência errada, o método público removido e a latência que estourou exigem contexto, e passam.</p>
+  <p>Não é falha de atenção de quem revisa. A pessoa não tem como enxergar o que o diff não mostra, e as regras dependem de alguém lembrar de cada uma, toda vez.</p>
+  <div class="codecol"><span class="file-tag">ANTES · RevisaoManual.java</span><pre><code>/** O que a pessoa revisando o pull request consegue enxergar no diff, lendo com pressa numa sexta-feira. */
+<span class="k">public</span> <span class="k">static</span> <span class="k">final</span> List&lt;<span class="k">String</span>&gt; REGRAS_NO_WIKI = List.of(
+        "classes com até 500 linhas",
+        "dependências só apontam para dentro",
+        "o que é API pública não some sem aviso",
+        "p95 de latência abaixo de 200 ms",
+        "sem dependência circular entre pacotes");
+
+/** A revisão pega o que salta aos olhos no diff: o tamanho de um arquivo novo. O resto precisa de contexto. */
+<span class="k">public</span> <span class="k">static</span> List&lt;<span class="k">String</span>&gt; oQueARevisaoPega(List&lt;<span class="k">String</span>&gt; regrasQuebradas) {
+    <span class="k">return</span> regrasQuebradas.stream().filter(r -&gt; r.startsWith("classes com até")).toList();
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Quatro tipos de regra, uma esteira, uma catraca</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 330" role="img" aria-label="Pipeline: commit, build, fitness functions de quatro tipos, catraca, e portão de merge">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="20" y="130" width="100" height="60" rx="10" class="box-soft"/><text x="70" y="165" text-anchor="middle" class="t-title">Commit</text>
+  <rect x="150" y="130" width="100" height="60" rx="10" class="box-soft"/><text x="200" y="165" text-anchor="middle" class="t-title">Build e testes</text>
+  <rect x="290" y="20" width="250" height="290" rx="14" class="box-accent" stroke-dasharray="7 5"/>
+  <text x="305" y="42" class="t-accent">FITNESS FUNCTIONS</text>
+  <rect x="310" y="56" width="210" height="54" rx="8" class="box"/><text x="415" y="80" text-anchor="middle" class="t-title">Estrutural</text><text x="415" y="98" text-anchor="middle" class="t-stereo">as setas apontam para dentro?</text>
+  <rect x="310" y="120" width="210" height="54" rx="8" class="box"/><text x="415" y="144" text-anchor="middle" class="t-title">Tamanho e complexidade</text><text x="415" y="162" text-anchor="middle" class="t-stereo">classes até 500 linhas?</text>
+  <rect x="310" y="184" width="210" height="54" rx="8" class="box"/><text x="415" y="208" text-anchor="middle" class="t-title">Contrato</text><text x="415" y="226" text-anchor="middle" class="t-stereo">a API pública continua inteira?</text>
+  <rect x="310" y="248" width="210" height="54" rx="8" class="box"/><text x="415" y="272" text-anchor="middle" class="t-title">Execução</text><text x="415" y="290" text-anchor="middle" class="t-stereo">p95 dentro do orçamento?</text>
+  <rect x="580" y="90" width="110" height="60" rx="10" class="box-bad"/><text x="635" y="116" text-anchor="middle" class="t-title">Catraca</text><text x="635" y="134" text-anchor="middle" class="t-stereo">legado: só desce</text>
+  <rect x="580" y="190" width="110" height="60" rx="10" class="box-ok"/><text x="635" y="217" text-anchor="middle" class="t-title">Portão</text><text x="635" y="235" text-anchor="middle" class="t-stereo">merge ou bloqueio</text>
+  <path d="M120 160 H148" class="edge" marker-end="url(#ar)"/><path d="M250 160 H288" class="edge" marker-end="url(#ar)"/>
+  <path d="M540 160 H578" class="edge" marker-end="url(#ar)"/><path d="M635 150 V188" class="edge" marker-end="url(#ar)"/>
+  <text x="705" y="125" class="t-small">dívida que já</text><text x="705" y="141" class="t-small">existia é aceita</text>
+  <text x="705" y="222" class="t-ok">com o motivo</text><text x="705" y="238" class="t-ok">da falha</text>
+</svg>
+</div><figcaption>Cada fitness function recebe uma fotografia do sistema (estrutura, contrato e medidas) e devolve passou ou falhou com os motivos. A catraca aceita a dívida que já existia, mas não deixa entrar dívida nova.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: uma interface, regras pequenas e uma esteira</h2>
+  <p><code>FitnessFunction</code> é uma interface funcional: recebe o <code>Snapshot</code> e devolve os achados. Cada regra do catálogo cobre um tipo: <strong>estrutural</strong> (camadas), <strong>de tamanho</strong>, <strong>de contrato</strong> (API) e <strong>de execução</strong> (latência).</p>
+  <p>A <code>Esteira</code> roda todas e junta o relatório. Para regras que o legado já viola, a <strong>catraca</strong> aceita o número atual de violações e o reduz com o tempo.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">FitnessFunction.java</span><pre><code>/** Uma regra de arquitetura escrita como código: recebe uma fotografia do sistema e diz o que está errado. */
+@FunctionalInterface
+<span class="k">public</span> <span class="k">interface</span> FitnessFunction {
+
+    <span class="k">record</span> Resultado(<span class="k">boolean</span> ok, List&lt;<span class="k">String</span>&gt; achados) {
+        <span class="k">public</span> <span class="k">static</span> Resultado passou() {
+            <span class="k">return</span> <span class="k">new</span> Resultado(<span class="k">true</span>, List.of());
+        }
+
+        <span class="k">public</span> <span class="k">static</span> Resultado falhou(List&lt;<span class="k">String</span>&gt; achados) {
+            <span class="k">return</span> <span class="k">new</span> Resultado(achados.isEmpty(), achados);
+        }
+    }
+
+    Resultado avaliar(Snapshot s);
+}</code></pre></div><div class="codecol"><span class="file-tag">Regras.java</span><pre><code>/** Estrutural: a camada de dentro não pode usar a de fora. Ordem: menor número = mais interna. */
+<span class="k">public</span> <span class="k">static</span> FitnessFunction camadasRespeitadas(Map&lt;<span class="k">String</span>, Integer&gt; ordem) {
+    <span class="k">return</span> s -&gt; {
+        List&lt;<span class="k">String</span>&gt; achados = <span class="k">new</span> ArrayList&lt;&gt;();
+        Map&lt;<span class="k">String</span>, Classe&gt; porNome = <span class="k">new</span> java.util.HashMap&lt;&gt;();
+        s.classes().forEach(c -&gt; porNome.put(c.nome(), c));
+        <span class="k">for</span> (Classe c : s.classes())
+            <span class="k">for</span> (<span class="k">String</span> usada : c.usa()) {
+                Classe alvo = porNome.get(usada);
+                <span class="k">if</span> (alvo != <span class="k">null</span> &amp;&amp; ordem.get(c.camada()) &lt; ordem.get(alvo.camada()))
+                    achados.add(c.nome() + " (" + c.camada() + ") usa " + alvo.nome() + " (" + alvo.camada() + ")");
+            }
+        <span class="k">return</span> FitnessFunction.Resultado.falhou(achados);
+    };
+}
+
+/** De tamanho: classes grandes demais costumam fazer mais de uma coisa. */
+<span class="k">public</span> <span class="k">static</span> FitnessFunction tamanhoMaximoDeClasse(<span class="k">int</span> maximo) {
+    <span class="k">return</span> s -&gt; FitnessFunction.Resultado.falhou(s.classes().stream()
+            .filter(c -&gt; c.linhas() &gt; maximo)
+            .map(c -&gt; c.nome() + " tem " + c.linhas() + " linhas (máximo " + maximo + ")").toList());
+}
+
+/** De contrato: o que já era público em uma versão anterior não pode sumir. */
+<span class="k">public</span> <span class="k">static</span> FitnessFunction apiCompativel(Set&lt;<span class="k">String</span>&gt; versaoAnterior) {
+    <span class="k">return</span> s -&gt; FitnessFunction.Resultado.falhou(versaoAnterior.stream()
+            .filter(m -&gt; !s.apiPublica().contains(m)).sorted()
+            .map(m -&gt; "removido da API pública: " + m).toList());
+}
+
+/** De execução: o percentil 95 da latência tem um orçamento. */
+<span class="k">public</span> <span class="k">static</span> FitnessFunction latenciaP95(<span class="k">double</span> maximoMs) {
+    <span class="k">return</span> s -&gt; {
+        List&lt;Double&gt; ordenadas = s.latenciasMs().stream().sorted(Comparator.naturalOrder()).toList();
+        <span class="k">double</span> p95 = ordenadas.get((<span class="k">int</span>) Math.ceil(0.95 * ordenadas.size()) - 1);
+        <span class="k">return</span> FitnessFunction.Resultado.falhou(p95 &gt; maximoMs ? List.of("p95 = " + p95 + " ms (orçamento " + maximoMs + " ms)") : List.of());
+    };
+}</code></pre></div><div class="codecol"><span class="file-tag">Esteira.java</span><pre><code>/**
+ * Catraca: o legado já tem N violações desta regra. Elas são aceitas, mas nenhuma nova entra
+ * e o número só pode descer.
+ */
+<span class="k">public</span> Esteira regraComCatraca(<span class="k">String</span> nome, FitnessFunction f, <span class="k">int</span> violacoesAceitas) {
+    regras.put(nome, f);
+    dividaAceita.put(nome, violacoesAceitas);
+    <span class="k">return</span> <span class="k">this</span>;
+}
+
+<span class="k">public</span> Relatorio executar(Snapshot s) {
+    Map&lt;<span class="k">String</span>, FitnessFunction.Resultado&gt; resultados = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    <span class="k">boolean</span> passou = <span class="k">true</span>;
+    <span class="k">for</span> (<span class="k">var</span> e : regras.entrySet()) {
+        FitnessFunction.Resultado r = e.getValue().avaliar(s);
+        <span class="k">int</span> limite = dividaAceita.getOrDefault(e.getKey(), 0);
+        <span class="k">boolean</span> ok = r.achados().size() &lt;= limite;
+        resultados.put(e.getKey(), <span class="k">new</span> FitnessFunction.Resultado(ok, r.achados()));
+        passou &amp;= ok;
+    }
+    <span class="k">return</span> <span class="k">new</span> Relatorio(passou, resultados, dividaAceita);
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Regras que ninguém mantém</h3><p>Uma regra que falha por motivo que o time desconhece vira ruído, e ruído vira exceção permanente. Cada regra precisa de uma mensagem que diga o que fazer.</p></div><div class="note warn"><h3>Medir o que é fácil</h3><p>Contar linhas é fácil e pouco informativo. Escolha regras ligadas a uma decisão de arquitetura que importa (fronteiras, contrato, orçamento), não a métricas de vaidade.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Uma fitness function confere o que alguém já soube escrever. Ela não descobre sozinha que a arquitetura está errada, e não substitui a conversa sobre por que a regra existe.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Uma decisão de arquitetura já foi quebrada mais de uma vez, ou a mesma observação aparece em toda revisão de código.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>A regra de dependência é a fitness function estrutural mais comum. A <code>RegraDeDependencia</code> daquele exemplo é uma delas.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>O <code>VerificadorDeModulos</code> é uma fitness function que confere fronteiras e ciclos.</td></tr><tr><td>ArchUnit</td><td>Biblioteca Java que oferece uma linguagem para escrever regras estruturais sobre o bytecode. Aqui fazemos à mão para mostrar o mecanismo.</td></tr><tr><td>Testes de contrato (exemplo 08)</td><td>Cobrem a compatibilidade entre consumidor e fornecedor. A regra de API desta demo é a versão mais simples do mesmo cuidado.</td></tr><tr><td>SLOs (system-design-learning)</td><td>O orçamento de latência desta demo é um SLO conferido antes do merge, em vez de depois do deploy.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>O que é uma fitness function de arquitetura?</summary><p>Uma verificação automática de uma característica da arquitetura (estrutura, tamanho, contrato, desempenho) que devolve passou ou falhou. A ideia vem de algoritmos evolutivos, em que a função de aptidão mede o quanto uma solução serve.</p></details><details><summary>Qual a diferença para um teste unitário?</summary><p>O teste unitário confere comportamento de uma unidade. A fitness function confere uma propriedade do sistema inteiro, como "as dependências apontam para dentro" ou "o p95 está abaixo de 200 ms".</p></details><details><summary>O que é catraca (ratchet)?</summary><p>Uma regra que aceita o estado atual e só deixa melhorar. Se o legado tem 3 violações, 3 passam, 4 reprovam, e quando alguém corrige uma, o limite cai para 2.</p></details><details><summary>Que tipos de regra existem?</summary><p>Estruturais (camadas, ciclos), de tamanho e complexidade, de contrato (compatibilidade da API), de execução (latência, uso de memória), de segurança (dependências proibidas) e de operação (cobertura de testes, tempo de build).</p></details><details><summary>Quando rodar cada uma?</summary><p>As rápidas e determinísticas, a cada commit. As de execução, que precisam de carga, em uma etapa própria da esteira ou em ambientes de teste. As que dependem de produção viram alertas.</p></details><details><summary>Como começar sem parar o time?</summary><p>Escolhendo uma regra que já foi quebrada e doeu, escrevendo-a com catraca no estado atual, e acrescentando uma nova a cada vez que uma decisão de arquitetura for violada.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=6
+./mvnw -q compile exec:java -Dexec.args=fitness-functions</pre>
+  <p class="hint">Cenários: revisão manual, esteira, catraca para o legado e uma regra nova. Saída real da demo:</p>
+  <pre class="where">=====================================================
+1. Regras no wiki: a revisão pega o que o diff mostra
+=====================================================
+  regras no wiki: 5 (a de ciclos ainda não virou código)
+  regras que o pull request quebra: 4
+  regras que a revisão pegou: 1 → [classes com até 500 linhas]
+  passaram sem ninguém ver: [dependências só apontam para dentro, o que é API pública não some sem aviso, p95 de latência abaixo de 200 ms]
+
+===============================================================
+2. As mesmas regras como código: a esteira reprova com o motivo
+===============================================================
+  commit base → passou nas 4 regras
+  pull request → REPROVADO em 4 regras
+    ✗ classes com até 500 linhas
+        ReservarSala tem 780 linhas (máximo 500)
+    ✗ dependências só apontam para dentro
+        Reserva (dominio) usa RepoSql (infra)
+    ✗ o que é API pública não some sem aviso
+        removido da API pública: cancelar(String)
+        removido da API pública: reservar(String)
+    ✗ p95 de latência abaixo de 200 ms
+        p95 = 340.0 ms (orçamento 200.0 ms)
+
+==============================================================================
+3. Catraca: o legado já viola a regra, mas nada novo entra e o número só desce
+==============================================================================
+  legado hoje: 3 classes grandes, aceitas pela catraca → passa
+  uma quarta classe grande entra → falha, nenhuma nova é aceita
+  duas refatoradas, a catraca aperta para 2 → passa e a dívida aceita cai
+
+==================================================================================
+4. Uma regra nova custa três linhas: o domínio não usa a infraestrutura de relógio
+==================================================================================
+  base → ok
+  suspeito → [Reserva lê o relógio direto; receba o horário como parâmetro]</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  function render() {
+    const ln = +$("ln").value, p95 = +$("p95").value, dep = $("dep").checked, api = $("api").checked, aten = $("aten").checked;
+    $("lno").textContent = ln; $("p95o").textContent = p95 + " ms";
+    const regras = [
+      { nome: "classes com até 500 linhas", quebrada: ln > 500, vistaNoDiff: true, motivo: "a classe tem " + ln + " linhas (máximo 500)" },
+      { nome: "dependências só apontam para dentro", quebrada: dep, vistaNoDiff: aten, motivo: "Reserva (dominio) usa RepoSql (infra)" },
+      { nome: "API pública não some sem aviso", quebrada: api, vistaNoDiff: false, motivo: "removido: cancelar(String)" },
+      { nome: "p95 de latência abaixo de 200 ms", quebrada: p95 > 200, vistaNoDiff: false, motivo: "p95 = " + p95 + " ms (orçamento 200 ms)" }
+    ];
+    let quebradas = 0, pegaRevisao = 0;
+    $("tab").innerHTML = regras.map(r => {
+      if (r.quebrada) { quebradas++; if (r.vistaNoDiff) pegaRevisao++; }
+      const rev = !r.quebrada ? '<span class="pill ok">ok</span>' : r.vistaNoDiff ? '<span class="pill bad">pega</span>' : '<span class="pill warn">passa batido</span>';
+      const est = !r.quebrada ? '<span class="pill ok">ok</span>' : '<span class="pill bad">✗</span> <span class="why">' + r.motivo + "</span>";
+      return "<tr><td>" + r.nome + "</td><td>" + rev + "</td><td>" + est + "</td></tr>";
+    }).join("");
+    const passam = quebradas - pegaRevisao;
+    $("facts").innerHTML = "<span>quebradas: " + quebradas + "</span><span>a revisão pega: " + pegaRevisao + "</span><span>a esteira pega: " + quebradas + "</span>";
+    const v = $("verdict");
+    if (!quebradas) { v.className = "verdict ok"; v.textContent = "✓ Nada quebrado: as duas formas liberam o pull request."; }
+    else if (!passam) { v.className = "verdict ok"; v.textContent = "✓ Desta vez a revisão pegou tudo, e a esteira teria pegado sem depender de quem revisa."; }
+    else { v.className = "verdict bad"; v.textContent = "💥 " + passam + " regra(s) quebrada(s) entrariam em produção pela revisão manual. A esteira reprova o pull request, com o motivo."; }
+  }
+  ["ln", "p95"].forEach(i => $(i).addEventListener("input", render));
+  ["dep", "api", "aten"].forEach(i => $(i).addEventListener("change", render));
+  render();
+})();
+
+</script>
+</html>
