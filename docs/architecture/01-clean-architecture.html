@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clean Architecture · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html" aria-current="page">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 01</span>
+  <h1>Clean Architecture</h1>
+  <p class="lede">O código de dentro (regras e casos de uso) não conhece o de fora (web, banco, e-mail). As dependências só apontam para dentro, e é isso que deixa trocar o de fora sem tocar no que importa.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Chegou um pedido de mudança: quantas partes do código precisam mudar?</h2>
+  <p class="hint">Escolha a organização do código e o pedido. As camadas em vermelho precisam ser reabertas; em verde, ficam como estão.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Como o código está organizado</span>
+    <div class="seg" id="impl">
+      <button data-impl="before" aria-pressed="true">Tudo na mesma classe</button>
+      <button data-impl="after" aria-pressed="false">Em camadas, dependências para dentro</button>
+    </div></div>
+  <div><span class="group-label">Pedido de mudança que chegou</span>
+    <div class="seg" id="chg">
+      <button data-chg="db" aria-pressed="true">Trocar o armazenamento</button>
+      <button data-chg="sms" aria-pressed="false">Avisar por SMS também</button>
+      <button data-chg="rule" aria-pressed="false">Duração máxima: 240 → 180 min</button>
+      <button data-chg="grpc" aria-pressed="false">Aceitar gRPC além de HTTP</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Camadas tocadas <span id="count"></span></h3>
+    <div id="layers" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"></div></div>
+  <div class="card"><h3>Para validar a mudança</h3>
+    <ul class="plain" id="tests"></ul>
+    <div class="verdict" id="verdict"></div></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: um método faz HTTP, regra, "SQL" e e-mail</h2>
+  <p>O <code>ReservaLegada.post()</code> lê o corpo da requisição, valida a duração e o horário, procura conflitos numa tabela, grava e manda o e-mail. Funciona, e cada pedido de mudança abre o método inteiro.</p>
+  <p>O custo aparece em coisas pequenas: testar a regra de 240 minutos exige montar o "banco" e o servidor de e-mail; trocar o formato de entrada mexe a duas linhas de distância da regra.</p>
+  <div class="codecol"><span class="file-tag">ANTES · ReservaLegada.java</span><pre><code><span class="k">public</span> <span class="k">String</span> post(<span class="k">String</span> corpo) {
+    <span class="c">// 1. HTTP: "sala=A;pessoa=Ana;inicio=2026-03-10T09:00;min=60"</span>
+    <span class="k">String</span> sala = <span class="k">null</span>, pessoa = <span class="k">null</span>;
+    LocalDateTime inicio = <span class="k">null</span>;
+    <span class="k">int</span> min = 0;
+    <span class="k">try</span> {
+        <span class="k">for</span> (<span class="k">String</span> par : corpo.split(";")) {
+            <span class="k">String</span>[] kv = par.split("=");
+            <span class="k">switch</span> (kv[0]) {
+                <span class="k">case</span> "sala" -&gt; sala = kv[1];
+                <span class="k">case</span> "pessoa" -&gt; pessoa = kv[1];
+                <span class="k">case</span> "inicio" -&gt; inicio = LocalDateTime.parse(kv[1]);
+                <span class="k">case</span> "min" -&gt; min = Integer.parseInt(kv[1]);
+                <span class="k">default</span> -&gt; { }
+            }
+        }
+        <span class="k">if</span> (sala == <span class="k">null</span> || pessoa == <span class="k">null</span> || inicio == <span class="k">null</span> || min == 0) <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException();
+    } <span class="k">catch</span> (RuntimeException e) {
+        <span class="k">return</span> "400 corpo inválido";
+    }
+    <span class="c">// 2. regra de negócio, misturada com o formato da resposta</span>
+    <span class="k">if</span> (min &lt; 15 || min &gt; 240) <span class="k">return</span> "422 duração deve ficar entre 15 e 240 minutos";
+    <span class="k">if</span> (inicio.getHour() &lt; 8 || inicio.plusMinutes(min).isAfter(inicio.toLocalDate().atTime(18, 0)))
+        <span class="k">return</span> "422 fora do horário comercial (8h às 18h)";
+    <span class="c">// 3. "SQL": lê tudo da sala e compara na mão</span>
+    <span class="k">for</span> (<span class="k">String</span>[] linha : tabela) {
+        <span class="k">if</span> (linha[0].equals(sala)) {
+            LocalDateTime ini2 = LocalDateTime.parse(linha[2]);
+            LocalDateTime fim2 = ini2.plusMinutes(Long.parseLong(linha[3]));
+            <span class="k">if</span> (inicio.isBefore(fim2) &amp;&amp; ini2.isBefore(inicio.plusMinutes(min))) <span class="k">return</span> "409 sala ocupada";
+        }
+    }
+    tabela.add(<span class="k">new</span> <span class="k">String</span>[]{sala, pessoa, inicio.toString(), <span class="k">String</span>.valueOf(min)});
+    <span class="c">// 4. e-mail enviado dentro da mesma função</span>
+    emailsEnviados.add("para " + pessoa + ": sala " + sala + " reservada às " + inicio.toLocalTime());
+    <span class="k">return</span> "201 reservada";
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Quatro camadas, uma direção</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 330" role="img" aria-label="Dependências apontam para o caso de uso e para o domínio; os adaptadores implementam as portas">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" class="mk-hollow"/></marker></defs>
+  <text x="20" y="22" class="t-accent">ENTRADA</text><text x="300" y="22" class="t-accent">DENTRO</text><text x="590" y="22" class="t-accent">SAÍDA</text>
+  <rect x="20" y="110" width="170" height="70" rx="10" class="box-soft"/>
+  <text x="105" y="140" text-anchor="middle" class="t-title">ReservaHttp</text><text x="105" y="160" text-anchor="middle" class="t-stereo">adaptador de entrada</text>
+  <rect x="285" y="60" width="210" height="140" rx="12" class="box-accent"/>
+  <text x="390" y="88" text-anchor="middle" class="t-title">ReservarSala</text><text x="390" y="106" text-anchor="middle" class="t-stereo">caso de uso</text>
+  <rect x="300" y="122" width="85" height="30" rx="6" class="box"/><text x="342" y="141" text-anchor="middle" class="t-mono">Reservas</text>
+  <rect x="395" y="122" width="85" height="30" rx="6" class="box"/><text x="437" y="141" text-anchor="middle" class="t-mono">Notificador</text>
+  <text x="390" y="180" text-anchor="middle" class="t-small">portas definidas por quem as usa</text>
+  <rect x="320" y="245" width="140" height="56" rx="10" class="box-ok"/>
+  <text x="390" y="271" text-anchor="middle" class="t-title">Reserva</text><text x="390" y="288" text-anchor="middle" class="t-stereo">entidade, regras</text>
+  <rect x="590" y="50" width="170" height="44" rx="10" class="box-soft"/><text x="675" y="77" text-anchor="middle" class="t-mono">MemoriaReservas</text>
+  <rect x="590" y="116" width="170" height="44" rx="10" class="box-soft"/><text x="675" y="143" text-anchor="middle" class="t-mono">LinhasDeTabela</text>
+  <rect x="590" y="182" width="170" height="44" rx="10" class="box-soft"/><text x="675" y="209" text-anchor="middle" class="t-mono">NotificadorEmail</text>
+  <path d="M190 145 H283" class="edge" marker-end="url(#ar)"/><text x="236" y="136" text-anchor="middle" class="t-small">chama</text>
+  <path d="M390 200 V243" class="edge" marker-end="url(#ar)"/>
+  <path d="M590 72 C540 72 520 120 482 130" class="edge-dash" marker-end="url(#ah)"/>
+  <path d="M590 138 H484" class="edge-dash" marker-end="url(#ah)"/>
+  <path d="M590 204 C540 204 520 160 482 148" class="edge-dash" marker-end="url(#ah)"/>
+  <text x="520" y="250" class="t-ok">tracejado = implementa</text>
+  <text x="520" y="270" class="t-ok">todas as setas apontam para dentro</text>
+</svg>
+</div><figcaption>Os adaptadores de entrada chamam o caso de uso. O caso de uso usa o domínio e declara duas portas (<code>Reservas</code> e <code>Notificador</code>). Os adaptadores de saída implementam as portas, então quem conhece o de fora é o de fora.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: a entidade, o caso de uso e os adaptadores</h2>
+  <p>A entidade <code>Reserva</code> guarda as regras que valem em qualquer sistema. O caso de uso <code>ReservarSala</code> orquestra e define as portas de que precisa. O adaptador <code>ReservaHttp</code> faz a tradução do protocolo e é o único que sabe de status HTTP.</p>
+  <p>A regra de dependência também vira código: <code>RegraDeDependencia</code> lê os tipos usados por cada classe de dentro e acusa qualquer menção a um adaptador.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Reserva.java</span><pre><code>/** Entidade: as regras que valem para qualquer sistema de reservas, com ou sem web, com ou sem banco. */
+<span class="k">public</span> <span class="k">record</span> Reserva(<span class="k">String</span> sala, <span class="k">String</span> pessoa, LocalDateTime inicio, Duration duracao) {
+
+    <span class="k">public</span> Reserva {
+        <span class="k">long</span> min = duracao.toMinutes();
+        <span class="k">if</span> (min &lt; 15 || min &gt; 240) <span class="k">throw</span> <span class="k">new</span> RegraViolada("duração deve ficar entre 15 e 240 minutos");
+        <span class="k">if</span> (inicio.getHour() &lt; 8 || inicio.plus(duracao).isAfter(inicio.toLocalDate().atTime(18, 0)))
+            <span class="k">throw</span> <span class="k">new</span> RegraViolada("fora do horário comercial (8h às 18h)");
+    }
+
+    <span class="k">public</span> LocalDateTime fim() {
+        <span class="k">return</span> inicio.plus(duracao);
+    }
+
+    <span class="k">public</span> <span class="k">boolean</span> conflitaCom(Reserva outra) {
+        <span class="k">return</span> sala.equals(outra.sala) &amp;&amp; inicio.isBefore(outra.fim()) &amp;&amp; outra.inicio.isBefore(fim());
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">ReservarSala.java</span><pre><code>/** Caso de uso: orquestra o domínio e fala com o mundo de fora só por portas que ele mesmo define. */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> ReservarSala {
+
+    /** Porta de saída: quem guarda as reservas. O caso de uso define a forma, a infraestrutura obedece. */
+    <span class="k">public</span> <span class="k">interface</span> Reservas {
+        List&lt;Reserva&gt; daSala(<span class="k">String</span> sala);
+
+        <span class="k">void</span> salvar(Reserva reserva);
+    }
+
+    /** Porta de saída: quem avisa a pessoa. */
+    <span class="k">public</span> <span class="k">interface</span> Notificador {
+        <span class="k">void</span> reservaConfirmada(Reserva reserva);
+    }
+
+    <span class="k">public</span> <span class="k">record</span> Pedido(<span class="k">String</span> sala, <span class="k">String</span> pessoa, LocalDateTime inicio, <span class="k">int</span> minutos) {
+    }
+
+    <span class="k">private</span> <span class="k">final</span> Reservas reservas;
+    <span class="k">private</span> <span class="k">final</span> Notificador notificador;
+
+    <span class="k">public</span> ReservarSala(Reservas reservas, Notificador notificador) {
+        <span class="k">this</span>.reservas = reservas;
+        <span class="k">this</span>.notificador = notificador;
+    }
+
+    <span class="k">public</span> Reserva executar(Pedido pedido) {
+        Reserva nova = <span class="k">new</span> Reserva(pedido.sala(), pedido.pessoa(), pedido.inicio(), Duration.ofMinutes(pedido.minutos()));
+        <span class="k">for</span> (Reserva existente : reservas.daSala(pedido.sala())) {
+            <span class="k">if</span> (existente.conflitaCom(nova)) <span class="k">throw</span> <span class="k">new</span> SalaOcupada(existente);
+        }
+        reservas.salvar(nova);
+        notificador.reservaConfirmada(nova);
+        <span class="k">return</span> nova;
+    }
+
+    /** Erro do caso de uso: carrega o que o chamador precisa para decidir como mostrar. */
+    <span class="k">public</span> <span class="k">static</span> <span class="k">final</span> <span class="k">class</span> SalaOcupada <span class="k">extends</span> RegraViolada {
+        <span class="k">public</span> SalaOcupada(Reserva existente) {
+            super("sala ocupada por " + existente.pessoa() + " até " + existente.fim().toLocalTime());
+        }
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">ReservaHttp.java</span><pre><code>/** Adaptador de entrada: traduz o formato HTTP para o pedido do caso de uso, e o resultado para um status. */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> ReservaHttp {
+
+    <span class="k">private</span> <span class="k">final</span> ReservarSala reservarSala;
+
+    <span class="k">public</span> ReservaHttp(ReservarSala reservarSala) {
+        <span class="k">this</span>.reservarSala = reservarSala;
+    }
+
+    <span class="k">public</span> <span class="k">String</span> post(<span class="k">String</span> corpo) {
+        ReservarSala.Pedido pedido;
+        <span class="k">try</span> {
+            pedido = ler(corpo);
+        } <span class="k">catch</span> (RuntimeException e) {
+            <span class="k">return</span> "400 corpo inválido";
+        }
+        <span class="k">try</span> {
+            reservarSala.executar(pedido);
+            <span class="k">return</span> "201 reservada";
+        } <span class="k">catch</span> (ReservarSala.SalaOcupada e) {
+            <span class="k">return</span> "409 sala ocupada";
+        } <span class="k">catch</span> (RegraViolada e) {
+            <span class="k">return</span> "422 " + e.getMessage();
+        }
+    }
+
+    <span class="k">private</span> <span class="k">static</span> ReservarSala.Pedido ler(<span class="k">String</span> corpo) {
+        <span class="k">String</span> sala = <span class="k">null</span>, pessoa = <span class="k">null</span>;
+        LocalDateTime inicio = <span class="k">null</span>;
+        <span class="k">int</span> min = 0;
+        <span class="k">for</span> (<span class="k">String</span> par : corpo.split(";")) {
+            <span class="k">String</span>[] kv = par.split("=");
+            <span class="k">switch</span> (kv[0]) {
+                <span class="k">case</span> "sala" -&gt; sala = kv[1];
+                <span class="k">case</span> "pessoa" -&gt; pessoa = kv[1];
+                <span class="k">case</span> "inicio" -&gt; inicio = LocalDateTime.parse(kv[1]);
+                <span class="k">case</span> "min" -&gt; min = Integer.parseInt(kv[1]);
+                <span class="k">default</span> -&gt; { }
+            }
+        }
+        <span class="k">if</span> (sala == <span class="k">null</span> || pessoa == <span class="k">null</span> || inicio == <span class="k">null</span> || min == 0) <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException();
+        <span class="k">return</span> <span class="k">new</span> ReservarSala.Pedido(sala, pessoa, inicio, min);
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">RegraDeDependencia.java</span><pre><code>/**
+ * A regra de dependência da Clean Architecture como código: classes de dentro (domínio e casos de uso)
+ * não podem mencionar tipos de fora (adaptadores). Lê campos, construtores e métodos por reflexão.
+ */
+<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> RegraDeDependencia {
+
+    <span class="k">private</span> RegraDeDependencia() {
+    }
+
+    /** Retorna as violações no formato "Classe → TipoDeFora (onde)". Lista vazia = regra respeitada. */
+    <span class="k">public</span> <span class="k">static</span> List&lt;<span class="k">String</span>&gt; violacoes(<span class="k">String</span> pacoteDeFora, Class&lt;?&gt;... dentro) {
+        List&lt;<span class="k">String</span>&gt; achadas = <span class="k">new</span> ArrayList&lt;&gt;();
+        <span class="k">for</span> (Class&lt;?&gt; c : dentro) {
+            <span class="k">for</span> (Field f : c.getDeclaredFields()) confere(c, f.getType(), "campo " + f.getName(), pacoteDeFora, achadas);
+            <span class="k">for</span> (Constructor&lt;?&gt; k : c.getDeclaredConstructors())
+                <span class="k">for</span> (Class&lt;?&gt; p : k.getParameterTypes()) confere(c, p, "construtor", pacoteDeFora, achadas);
+            <span class="k">for</span> (Method m : c.getDeclaredMethods()) {
+                confere(c, m.getReturnType(), "retorno de " + m.getName(), pacoteDeFora, achadas);
+                <span class="k">for</span> (Class&lt;?&gt; p : m.getParameterTypes()) confere(c, p, "parâmetro de " + m.getName(), pacoteDeFora, achadas);
+            }
+        }
+        <span class="k">return</span> achadas;
+    }
+
+    <span class="k">private</span> <span class="k">static</span> <span class="k">void</span> confere(Class&lt;?&gt; origem, Class&lt;?&gt; usado, <span class="k">String</span> onde, <span class="k">String</span> pacoteDeFora, List&lt;<span class="k">String</span>&gt; achadas) {
+        <span class="k">if</span> (usado.getPackageName().startsWith(pacoteDeFora))
+            achadas.add(origem.getSimpleName() + " → " + usado.getSimpleName() + " (" + onde + ")");
+    }
+
+    @SafeVarargs
+    <span class="k">public</span> <span class="k">static</span> &lt;T&gt; List&lt;T&gt; juntar(List&lt;T&gt;... listas) {
+        <span class="k">return</span> Stream.of(listas).flatMap(List::stream).toList();
+    }
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Sistema pequeno e de vida curta</h3><p>Um script de importação ou um protótipo não ganha nada com quatro camadas. O custo é real: mais classes, mais tradução entre objetos, mais cerimônia.</p></div><div class="note warn"><h3>Camadas sem regra dentro</h3><p>Se o caso de uso só repassa chamadas para o banco, a camada do meio é só um atravessador. O padrão paga quando há regra de negócio de verdade.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Não decide como dividir o sistema em módulos nem em serviços, e não impede um domínio mal modelado. Ela só protege o domínio de detalhes técnicos.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>A mesma regra precisa rodar atrás de mais de uma porta (web, fila, linha de comando), ou o armazenamento tem chance real de mudar, ou os testes de regra estão lentos por causa da infraestrutura.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Ports &amp; Adapters (Hexagonal)</td><td>Mesma ideia central, com outro desenho: dentro e fora, em vez de anéis. A Clean Architecture acrescenta a divisão entre entidades e casos de uso. O exemplo 26 do <code>design-pattern-learning</code> mostra o padrão em pequeno.</td></tr><tr><td>Onion Architecture</td><td>Quase a mesma coisa, com o domínio no centro e a mesma regra de dependência.</td></tr><tr><td>Arquitetura em camadas clássica</td><td>Cada camada depende da de baixo, e a regra de negócio acaba dependendo do banco. A Clean Architecture inverte essa seta.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Transformam a regra de dependência num teste que roda a cada commit, que é o que a classe <code>RegraDeDependencia</code> faz em pequeno.</td></tr></tbody></table></div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem</h2>
+  <div><details><summary>Qual é a regra de dependência?</summary><p>Dependências de código-fonte só apontam para dentro. O domínio não importa nada do caso de uso, o caso de uso não importa nada dos adaptadores, e ninguém de dentro conhece frameworks.</p></details><details><summary>Se o caso de uso não conhece o banco, como ele salva?</summary><p>Por uma porta (interface) que ele mesmo define. O adaptador de banco implementa essa interface, e a ligação é feita na hora de montar os objetos. É a inversão de dependência aplicada em escala.</p></details><details><summary>Onde fica a validação do formato do pedido e onde ficam as regras?</summary><p>O formato (campo obrigatório, tipo da data) fica no adaptador de entrada, porque depende do protocolo. As regras do negócio (duração, horário comercial, conflito) ficam no domínio e no caso de uso.</p></details><details><summary>Qual a diferença entre entidade e caso de uso?</summary><p>A entidade tem regras que valem para qualquer sistema da empresa. O caso de uso tem regras específicas da aplicação e orquestra entidades e portas.</p></details><details><summary>Como garantir que a regra não é quebrada com o tempo?</summary><p>Com um teste automático de arquitetura, como o <code>RegraDeDependencia</code> desta demo, ArchUnit ou módulos Java. Revisão de código sozinha não segura isso.</p></details><details><summary>Não é muita classe para pouca coisa?</summary><p>Às vezes é. O padrão se paga quando há regra relevante, mais de um ponto de entrada ou necessidade de testes rápidos. Em projeto pequeno, uma versão com duas camadas pode ser a escolha certa.</p></details></div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=1
+./mvnw -q compile exec:java -Dexec.args=clean-architecture</pre>
+  <p class="hint">Os quatro cenários rodam sem instalar nada além do JDK 21. Saída real da demo:</p>
+  <pre class="where">==================================================================
+1. Mesmo pedido, mesma resposta: o que muda é onde cada coisa mora
+==================================================================
+  sala=A;pessoa=Ana;inicio=2026-03-10T09:00;min=60     legada=201 reservada                              limpa=201 reservada                              =
+  sala=A;pessoa=Bruno;inicio=2026-03-10T09:30;min=30   legada=409 sala ocupada                           limpa=409 sala ocupada                           =
+  sala=A;pessoa=Carla;inicio=2026-03-10T17:30;min=60   legada=422 fora do horário comercial (8h às 18h)  limpa=422 fora do horário comercial (8h às 18h)  =
+  sala=A;pessoa=Davi;inicio=2026-03-10T10:00;min=5     legada=422 duração deve ficar entre 15 e 240 minutos limpa=422 duração deve ficar entre 15 e 240 minutos =
+  isto não é um pedido                                 legada=400 corpo inválido                         limpa=400 corpo inválido                         =
+  e-mails da versão legada: [para Ana: sala A reservada às 09:00]
+
+============================================================================
+2. O caso de uso testado sozinho: sem HTTP, sem banco, sem e-mail de verdade
+============================================================================
+  reserva salva: true
+  e-mail pedido ao notificador: [para Eva: sala B reservada às 09:00]
+  conflito detectado pela regra: sala ocupada por Eva até 10:00
+  nada novo foi salvo nem enviado: true
+
+=================================================================
+3. Trocar o armazenamento sem tocar no domínio nem no caso de uso
+=================================================================
+  MemoriaReservas → 201 reservada | 409 sala ocupada
+  LinhasDeTabela → 201 reservada | 409 sala ocupada
+
+===============================================
+4. A regra de dependência verificada por código
+===============================================
+  domínio e caso de uso → adaptadores: nenhuma dependência, regra respeitada
+  ReservarSalaApressado → adaptadores: [ReservarSalaApressado → MemoriaReservas (campo reservas)]</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const LAYERS = [["http", "Entrada (HTTP, gRPC)"], ["regra", "Regra de negócio"], ["store", "Armazenamento"], ["mail", "Notificação"]];
+  // Camadas tocadas por pedido de mudança, em cada organização.
+  const TOUCH = {
+    before: { db: ["http", "regra", "store", "mail"], sms: ["http", "regra", "store", "mail"], rule: ["http", "regra", "store", "mail"], grpc: ["http", "regra", "store", "mail"] },
+    after:  { db: ["store"], sms: ["mail"], rule: ["regra"], grpc: ["http"] }
+  };
+  const FILES = {
+    before: "ReservaLegada.post() é um único método: qualquer edição reabre o parser, a regra, o \"SQL\" e o e-mail.",
+    after: {
+      db: "Novo adaptador que implementa ReservarSala.Reservas (como LinhasDeTabela). Domínio e caso de uso não mudam.",
+      sms: "Novo adaptador que implementa ReservarSala.Notificador, ligado na hora de montar os objetos.",
+      rule: "Só Reserva.java (a entidade). Os adaptadores nem recompilam por causa da regra.",
+      grpc: "Novo adaptador de entrada que monta o ReservarSala.Pedido. O caso de uso não sabe que existe um segundo protocolo."
+    }
+  };
+  const TESTS = {
+    before: ["Todo teste passa pelo post(): precisa de \"banco\" e de e-mail para testar uma regra de duração.", "Um erro de parser pode derrubar a regra do horário comercial."],
+    after: {
+      db: ["Teste de contrato do novo adaptador contra a porta Reservas (o mesmo teste dos outros).", "Os testes do caso de uso continuam rodando em memória, sem mudança."],
+      sms: ["Teste do adaptador isolado; o caso de uso já tem teste com um Notificador falso.", "Nenhum teste de regra precisa ser reescrito."],
+      rule: ["Teste unitário de Reserva, em milissegundos, sem nenhuma infraestrutura.", "O caso de uso ganha um caso de teste a mais, se quiser."],
+      grpc: ["Teste do adaptador: traduz mensagem em Pedido e resultado em status gRPC.", "Regras e armazenamento continuam cobertos pelos testes que já existem."]
+    }
+  };
+  let impl = "before", chg = "db";
+  function render() {
+    document.querySelectorAll("[data-impl]").forEach(b => b.setAttribute("aria-pressed", b.dataset.impl === impl));
+    document.querySelectorAll("[data-chg]").forEach(b => b.setAttribute("aria-pressed", b.dataset.chg === chg));
+    const touched = TOUCH[impl][chg];
+    $("layers").innerHTML = LAYERS.map(([k, n]) => {
+      const t = touched.includes(k);
+      return '<div class="mod ' + (t ? (impl === "before" ? "bad" : "sel") : "ok") + '"><strong>' + n + '</strong><br>' + (t ? "alterada" : "intacta") + "</div>";
+    }).join("");
+    $("count").textContent = touched.length + " de 4";
+    const tests = impl === "before" ? TESTS.before : TESTS.after[chg];
+    $("tests").innerHTML = tests.map(t => "<li>" + t + "</li>").join("");
+    const v = $("verdict");
+    const why = impl === "before" ? FILES.before : FILES.after[chg];
+    v.className = "verdict " + (impl === "before" ? "bad" : "ok");
+    v.textContent = (impl === "before" ? "💥 " : "✓ ") + why;
+  }
+  document.querySelectorAll("[data-impl]").forEach(b => b.addEventListener("click", () => { impl = b.dataset.impl; render(); }));
+  document.querySelectorAll("[data-chg]").forEach(b => b.addEventListener("click", () => { chg = b.dataset.chg; render(); }));
+  render();
+})();
+
+</script>
+</html>
