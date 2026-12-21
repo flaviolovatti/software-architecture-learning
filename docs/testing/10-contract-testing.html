@@ -153,17 +153,136 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Bounded contexts (exemplo 03)</td><td>A camada anticorrupção protege o consumidor; o contrato vigia a fronteira.</td></tr><tr><td>Strangler fig (exemplo 05)</td><td>O contrato garante que o sistema novo continue respondendo ao que os consumidores do legado usam.</td></tr><tr><td>Test doubles (exemplo 07)</td><td>O simulado gerado do contrato é um fake que não mente, porque o provedor o verifica.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Também uma verificação automática de uma regra de arquitetura, aqui entre serviços.</td></tr><tr><td>Pact, Spring Cloud Contract</td><td>Ferramentas prontas, com broker, versionamento e a pergunta "posso implantar?".</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O básico de Pact e de testes de contrato por interface está no exemplo 35 do design-pattern-learning. Aqui o foco é o que faz a técnica funcionar entre muitos times: um broker que guarda contratos e verificações, a pergunta "posso implantar?" e a evolução de contratos sem travar o provedor.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Pact Broker · can-i-deploy</span><h3>A decisão de implantar baseada em verificações</h3>
+      <p><b>Problema:</b> saber se a versão 4.2 de pagamentos é compatível com as versões da loja e do app que estão em produção agora.</p>
+      <p><b>Escolha:</b> o broker guarda cada contrato, cada resultado de verificação e o que está implantado em cada ambiente; o pipeline pergunta antes de implantar.</p>
+      <p><b>Por quê:</b> é o <code>Verificador</code> da demo cruzado com o estado real dos ambientes.</p>
+      <p><b>Trade-off:</b> o pipeline precisa registrar cada implantação no broker; sem isso, a resposta é baseada num estado errado.</p></div>
+    <div class="case"><span class="who">Pact · contratos pendentes e WIP</span><h3>Novo contrato não quebra o build do provedor</h3>
+      <p><b>Problema:</b> um consumidor publica uma expectativa nova, e o build do provedor fica vermelho por algo que ele ainda não fez.</p>
+      <p><b>Escolha:</b> contratos ainda não verificados com sucesso entram como pendentes: são verificados e reportados, mas não reprovam o build do provedor.</p>
+      <p><b>Por quê:</b> o consumidor fica sabendo, e o provedor não é bloqueado por uma mudança que ele não pediu.</p>
+      <p><b>Trade-off:</b> pendentes podem ficar esquecidos; é preciso acompanhá-los.</p></div>
+    <div class="case"><span class="who">Spring Cloud Contract · contrato escrito pelo provedor</span><h3>O simulado gerado do mesmo arquivo</h3>
+      <p><b>Problema:</b> times Spring querendo contratos sem um broker separado.</p>
+      <p><b>Escolha:</b> contratos em YAML ou Groovy geram testes no provedor e um JAR de stubs WireMock que os consumidores usam.</p>
+      <p><b>Por quê:</b> o <code>Simulado</code> da demo vem do mesmo contrato verificado pelo provedor, então não mente.</p>
+      <p><b>Trade-off:</b> na prática os contratos costumam ser escritos pelo provedor, e a parte "dirigida pelo consumidor" depende de processo.</p></div>
+    <div class="case"><span class="who">Pact para mensagens · AsyncAPI</span><h3>Contratos para eventos de fila</h3>
+      <p><b>Problema:</b> o evento <code>PagamentoAprovado</code> muda, e o consumidor do tópico quebra (pergunta 5 da demo).</p>
+      <p><b>Escolha:</b> o consumidor declara os campos que lê da mensagem, e o provedor verifica que a função que produz o evento os gera, sem passar por uma fila real.</p>
+      <p><b>Por quê:</b> o mesmo fluxo de broker e "posso implantar?" vale para eventos.</p>
+      <p><b>Trade-off:</b> não testa a configuração do tópico nem a serialização na fila; isso continua nos testes de integração.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem quais contratos o provedor verifica, se os resultados chegam ao broker e o que bloqueia uma implantação. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Pact JVM</td><td class="param"><code>pact.verifier.publishResults</code></td><td>envia o resultado da verificação ao broker</td><td><code>false</code></td><td>verificar no CI sem publicar, e o can-i-deploy nunca sabe</td></tr>
+      <tr><td>Pact</td><td class="param"><code>consumerVersionSelectors</code></td><td>quais versões dos consumidores verificar</td><td>—</td><td>verificar só o último contrato e ignorar o que está em produção (<code>deployedOrReleased</code>)</td></tr>
+      <tr><td>Pact</td><td class="param"><code>enablePending</code></td><td>contratos novos não reprovam o provedor</td><td><code>false</code></td><td>deixar desligado e cada consumidor bloquear o provedor</td></tr>
+      <tr><td>Pact</td><td class="param"><code>includeWipPactsSince</code></td><td>verifica contratos em andamento de outras branches</td><td>desligado</td><td>provedor só descobre o contrato novo depois do merge do consumidor</td></tr>
+      <tr><td>Pact Broker CLI</td><td class="param"><code>can-i-deploy --to-environment</code></td><td>pergunta se a versão é compatível com o ambiente</td><td>—</td><td>não registrar implantações com <code>record-deployment</code></td></tr>
+      <tr><td>Pact Broker CLI</td><td class="param"><code>--retry-while-unknown</code></td><td>espera a verificação ainda em andamento</td><td><code>0</code></td><td>falhar o deploy porque a verificação do provedor ainda roda</td></tr>
+      <tr><td>Spring Cloud Contract</td><td class="param"><code>stubsMode</code></td><td>de onde vêm os stubs do consumidor</td><td><code>CLASSPATH</code></td><td>usar <code>LOCAL</code> no CI e testar contra stubs desatualizados</td></tr>
+      <tr><td>Spring Cloud Contract</td><td class="param"><code>failOnNoContracts</code></td><td>falha se nenhum contrato for encontrado</td><td><code>true</code></td><td>desligar e o provedor passar sem verificar nada</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pact-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pact-h">Verificação no provedor e a pergunta antes do deploy, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">PagamentosPactTest.java · provedor verifica o que está em uso</span>
+<pre><span class="k">@Provider</span>(<span class="c">"pagamentos"</span>)
+<span class="k">@PactBroker</span>(
+  enablePendingPacts = <span class="c">"true"</span>,
+  providerBranch = <span class="c">"${GIT_BRANCH}"</span>,
+<span class="hl">  consumerVersionSelectors = {</span>
+    <span class="k">@VersionSelector</span>(mainBranch = <span class="c">"true"</span>),
+<span class="hl">    <span class="k">@VersionSelector</span>(deployedOrReleased = <span class="c">"true"</span>) })</span>
+<span class="k">class</span> PagamentosPactTest { ... }</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">pipeline · antes e depois do deploy</span>
+<pre>pact-broker can-i-deploy \
+  --pacticipant pagamentos --version $SHA \
+<span class="hl">  --to-environment producao \</span>
+  --retry-while-unknown 6 --retry-interval 10
+
+<span class="c"># ... deploy ...</span>
+pact-broker record-deployment \
+  --pacticipant pagamentos --version $SHA \
+  --environment producao</pre>
+      <p class="hint">É o cenário da demo em que apagar um campo que a Loja lê é bloqueado: o can-i-deploy responde não, porque a versão da Loja em produção depende dele.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Registre cada implantação</h3><p>O broker só responde certo se souber o que está em cada ambiente. Toda implantação e todo rollback chamam <code>record-deployment</code>.</p></div>
+    <div class="note"><h3>Versão é o commit</h3><p>Publique contratos e resultados com o hash do commit e a branch, não com "1.0-SNAPSHOT". Versões reaproveitadas tornam a matriz de compatibilidade inútil.</p></div>
+    <div class="note"><h3>Webhook do contrato para o provedor</h3><p>Quando um consumidor publica um contrato que mudou, o broker dispara a verificação no provedor. O consumidor sabe em minutos se pode seguir.</p></div>
+    <div class="note"><h3>Dono do contrato é o consumidor</h3><p>O consumidor mantém o contrato junto dos seus testes. Contrato escrito pelo provedor "para os consumidores" volta a ser um schema e perde a informação de quem usa o quê.</p></div>
+    <div class="note"><h3>Acompanhe pendentes e consumidores sem contrato</h3><p>Liste contratos pendentes há muito tempo e consumidores conhecidos que não publicam nada. Esses são os pontos onde a próxima quebra não vai ser bloqueada.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que significa "dirigido pelo consumidor"?</summary><p>O contrato nasce das expectativas dos consumidores, e não de uma especificação escrita pelo provedor. Ele contém só o que é usado de fato.</p></details><details><summary>Por que o provedor pode apagar um campo que ninguém cita?</summary><p>Porque nenhum contrato depende dele. A ausência de quebra é a prova de que a remoção é segura para quem está registrado.</p></details><details><summary>Como o contrato difere de um schema OpenAPI?</summary><p>O schema descreve tudo o que o provedor oferece. O contrato descreve só o que os consumidores usam, e por isso diz com precisão o que pode mudar.</p></details><details><summary>E se um consumidor não publicar o contrato?</summary><p>O provedor fica sem proteção para esse consumidor. Por isso o registro precisa ser parte do processo de entrega, e não opcional.</p></details><details><summary>Isso funciona para eventos e filas?</summary><p>Sim. O contrato descreve a mensagem esperada, o produtor verifica que ainda a publica daquele jeito e o consumidor testa contra um exemplo gerado.</p></details><details><summary>Contrato substitui versionamento de API?</summary><p>Não. Mudanças incompatíveis ainda pedem uma nova versão. O contrato diz quando a mudança é incompatível e para quem.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que significa "dirigido pelo consumidor"?</summary><p>O contrato nasce das expectativas dos consumidores, e não de uma especificação escrita pelo provedor. Ele contém só o que é usado de fato.</p></details>
+    <details><summary>Por que o provedor pode apagar um campo que ninguém cita?</summary><p>Porque nenhum contrato depende dele. A ausência de quebra é a prova de que a remoção é segura para quem está registrado.</p></details>
+    <details><summary>Como o contrato difere de um schema OpenAPI?</summary><p>O schema descreve tudo o que o provedor oferece. O contrato descreve só o que os consumidores usam, e por isso diz com precisão o que pode mudar.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>E se um consumidor não publicar o contrato?</summary><p>O provedor fica sem proteção para esse consumidor. Por isso o registro precisa ser parte do processo de entrega, e não opcional.</p></details>
+    <details><summary>Isso funciona para eventos e filas?</summary><p>Sim. O contrato descreve a mensagem esperada, o produtor verifica que ainda a publica daquele jeito e o consumidor testa contra um exemplo gerado.</p></details>
+    <details><summary>Contrato substitui versionamento de API?</summary><p>Não. Mudanças incompatíveis ainda pedem uma nova versão. O contrato diz quando a mudança é incompatível e para quem.</p></details>
+    <details><summary>Para que serve o estado do provedor (provider state) num contrato?</summary>
+      <p>A interação "buscar pagamento 42" só faz sentido se o pagamento 42 existir. O consumidor nomeia o estado ("existe pagamento aprovado 42"), e o provedor implementa um gancho que prepara esses dados antes de verificar.</p>
+      <p>Isso mantém o contrato independente do banco do provedor: o consumidor descreve a situação, não as tabelas.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O provedor verifica só os contratos da branch principal dos consumidores. Que problema isso pode causar?</summary>
+      <p>A versão do consumidor em produção pode ser mais antiga e depender de um campo que a principal já não usa. O provedor remove o campo, a verificação passa, e produção quebra.</p>
+      <p class="fu"><b>Follow-up:</b> "Como corrigir?" Verificar também as versões implantadas ou lançadas, e usar o can-i-deploy por ambiente.</p>
+      <p class="pit"><b>Erro comum:</b> achar que verificar "o último contrato" basta.</p></details>
+    <details><summary>O contrato da Loja exige <code>"status": "APROVADO"</code> com valor exato, e o provedor não pode acrescentar novos status. Está certo?</summary>
+      <p>O contrato está estrito demais: ele deve dizer o que a Loja precisa, que é um texto entre os valores que ela sabe tratar, usando matchers por tipo ou expressão regular.</p>
+      <p class="fu"><b>Follow-up:</b> "E se aparecer um status que a Loja não conhece?" Isso é uma decisão do consumidor (ignorar ou tratar como pendente), e não algo que o contrato deve impedir.</p>
+      <p class="pit"><b>Erro comum:</b> copiar uma resposta real inteira para dentro do contrato.</p></details>
+    <details><summary>Um time diz que já tem OpenAPI e testes de ponta a ponta, e que contratos são redundantes. Como você responde?</summary>
+      <p>O OpenAPI diz o que o provedor oferece, não o que cada consumidor usa, e não sabe o que está em produção. Os testes de ponta a ponta pegam quebras tarde, de forma lenta e instável.</p>
+      <p class="fu"><b>Follow-up:</b> "Dá para aproveitar o OpenAPI?" Sim: no modelo bidirecional, o contrato do consumidor é comparado com o schema do provedor, sem o provedor escrever testes de verificação.</p>
+      <p class="pit"><b>Erro comum:</b> vender contrato como substituto de todo teste de integração.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=10
 ./mvnw -q compile exec:java -Dexec.args=contract-testing</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/contract/ContractTestingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=10</code>.</p>
   <p class="hint">Cenários: mudança que quebra a Loja em produção, o contrato barrando no pipeline, uma mudança compatível liberada e o simulado gerado do contrato. Saída real da demo:</p>
   <pre class="where">===================================================================================
 1. Sem contrato: a mudança passa nos testes do provedor e quebra a Loja em produção

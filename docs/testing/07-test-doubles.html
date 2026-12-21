@@ -226,17 +226,137 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>As portas que permitem o dublê são as mesmas portas de saída do caso de uso.</td></tr><tr><td>Testes de contrato (exemplo 10)</td><td>Garantem que o dublê (ou o serviço simulado) se comporta como o real.</td></tr><tr><td>Property-based testing (exemplo 08)</td><td>Complementa os dublês: em vez de poucos exemplos escolhidos, muitos gerados.</td></tr><tr><td>Mutation testing (exemplo 09)</td><td>Mede se os asserts do teste realmente notam quando o código muda.</td></tr><tr><td>Mockito e similares</td><td>Bibliotecas que geram dublês (principalmente mocks e stubs) em vez de escrevê-los à mão.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Na prática, quase ninguém escreve todos os dublês à mão como na demo. O mercado usa bibliotecas de mocks e fakes oficiais fornecidos pelos próprios clientes de infraestrutura, e as empresas grandes têm uma regra de preferência clara. Os stubs estritos do Mockito e o Testcontainers aparecem nos exemplos 36 e 26 do design-pattern-learning.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · Software Engineering at Google</span><h3>Real, depois fake, e só então mock</h3>
+      <p><b>Problema:</b> suítes enormes com mocks que repetiam a implementação e quebravam em cada refatoração.</p>
+      <p><b>Escolha:</b> preferir a implementação real quando ela é rápida e determinística; senão um fake mantido pelo time dono da dependência; mock só quando a interação é o resultado.</p>
+      <p><b>Por quê:</b> testar estado em vez de interação deixa o teste resistir à refatoração, que é o cenário 3 da demo.</p>
+      <p><b>Trade-off:</b> alguém precisa manter os fakes e testá-los contra o real, como o contrato do cenário 4.</p></div>
+    <div class="case"><span class="who">Mockito 5 · mocks e spies na JVM</span><h3>A fábrica de dublês padrão em Java</h3>
+      <p><b>Problema:</b> escrever uma classe por stub e por mock em cada teste.</p>
+      <p><b>Escolha:</b> gerar stubs e mocks em tempo de execução; desde a versão 5 o mock maker inline é o padrão, e ele consegue dublar classes finais.</p>
+      <p><b>Por quê:</b> pouco código por teste, com verificação de chamadas e captura de argumentos.</p>
+      <p><b>Trade-off:</b> por ser fácil, vira mock em tudo; poder dublar classes finais e estáticas esconde um desenho sem portas.</p></div>
+    <div class="case"><span class="who">Spring Boot · @MockitoBean</span><h3>Dublê dentro do contexto da aplicação</h3>
+      <p><b>Problema:</b> trocar um bean (o cliente de e-mail) num teste que sobe o Spring.</p>
+      <p><b>Escolha:</b> <code>@MockitoBean</code>, que substituiu o <code>@MockBean</code> na versão 3.4, troca o bean pelo mock só naquele teste.</p>
+      <p><b>Por quê:</b> testa a configuração real com uma única dependência externa isolada.</p>
+      <p><b>Trade-off:</b> cada combinação diferente de beans dublados cria um contexto novo, e a suíte fica lenta.</p></div>
+    <div class="case"><span class="who">Kafka MockProducer · emuladores de nuvem</span><h3>Fakes fornecidos pelo dono da dependência</h3>
+      <p><b>Problema:</b> um fake caseiro do produtor Kafka ou do Pub/Sub que aceita o que o real recusa.</p>
+      <p><b>Escolha:</b> usar o <code>MockProducer</code> e o <code>MockConsumer</code> do próprio cliente Kafka, ou os emuladores oficiais dos provedores de nuvem.</p>
+      <p><b>Por quê:</b> quem conhece o comportamento real mantém o fake.</p>
+      <p><b>Trade-off:</b> nem todo detalhe (cotas, latência, erros raros) é emulado; ainda há testes contra o real.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem se um dublê esconde erros, se o teste fica frágil e quanto a suíte demora. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Mockito</td><td class="param"><code>@MockitoSettings(strictness = ...)</code></td><td>falha com stubs não usados ou argumentos diferentes</td><td><code>STRICT_STUBS</code> com <code>MockitoExtension</code></td><td>trocar para <code>LENIENT</code> para calar o aviso</td></tr>
+      <tr><td>Mockito</td><td class="param"><code>defaultAnswer</code></td><td>o que um método não configurado retorna</td><td><code>RETURNS_DEFAULTS</code> (null, 0, vazio)</td><td><code>null</code> silencioso que vira NullPointerException longe do teste</td></tr>
+      <tr><td>Mockito</td><td class="param">mock maker</td><td>como as classes dubladas são geradas</td><td>inline (Mockito 5)</td><td>dublar classes finais do domínio em vez de criar uma porta</td></tr>
+      <tr><td>Mockito</td><td class="param"><code>verifyNoMoreInteractions</code></td><td>falha com qualquer chamada não verificada</td><td>—</td><td>usar em todo teste e quebrar a cada refatoração</td></tr>
+      <tr><td>Spring Test</td><td class="param"><code>@MockitoBean(reset = ...)</code></td><td>quando o mock é reiniciado</td><td><code>AFTER</code> cada teste</td><td>configurar o mock num teste e depender dele em outro</td></tr>
+      <tr><td>Spring Test</td><td class="param"><code>spring.test.context.cache.maxSize</code></td><td>quantos contextos ficam em cache</td><td><code>32</code></td><td>beans dublados diferentes em cada classe de teste, com cache inútil</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>new MockProducer(autoComplete, ...)</code></td><td>se cada envio conclui sozinho</td><td>—</td><td>usar <code>true</code> e nunca testar o caminho de erro do envio</td></tr>
+      <tr><td>JUnit 5</td><td class="param"><code>junit.jupiter.execution.parallel.enabled</code></td><td>roda testes em paralelo</td><td><code>false</code></td><td>fake estático compartilhado entre testes paralelos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="dbl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="dbl-h">Mock só para o efeito, fake para o resto, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ConfirmarInscricaoTest.java · Mockito no lugar certo</span>
+<pre><span class="k">@ExtendWith</span>(MockitoExtension.<span class="k">class</span>)
+<span class="k">class</span> ConfirmarInscricaoTest {
+  <span class="k">@Mock</span> Email email;
+  InscricoesEmMemoria repo = <span class="k">new</span> InscricoesEmMemoria();
+  Clock clock = Clock.fixed(DIA, UTC);
+
+  <span class="k">@Test void</span> confirma() {
+    <span class="k">new</span> ConfirmarInscricao(repo, email, clock).executar(id);
+    assertThat(repo.porId(id).confirmada()).isTrue();
+<span class="hl">    verify(email).enviar(argThat(m -&gt; m.para().equals(<span class="c">"ana@x"</span>)));</span>
+  }
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ContratoDeInscricoes.java · o fake verificado contra o real</span>
+<pre><span class="k">abstract class</span> ContratoDeInscricoes {
+  <span class="k">abstract</span> Inscricoes criar();
+<span class="hl">  <span class="k">@Test void</span> recusaEmailDuplicado() { ... }</span>
+}
+<span class="k">class</span> EmMemoriaTest <span class="k">extends</span> ContratoDeInscricoes { ... }
+<span class="k">class</span> PostgresTest  <span class="k">extends</span> ContratoDeInscricoes { ... }</pre>
+      <p class="hint">O relógio é um stub (<code>Clock.fixed</code>), o repositório é um fake, e só o e-mail é mock, porque enviar é o resultado. O contrato roda nos dois repositórios, como no cenário 4.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça o tempo e a instabilidade da suíte</h3><p>Acompanhe a duração e os testes que falham sem mudança de código. Testes instáveis quase sempre dependem de relógio, rede ou ordem; um dublê no lugar certo resolve a maioria.</p></div>
+    <div class="note"><h3>Fakes compartilhados ficam com o dono</h3><p>O time dono do repositório publica o fake e o contrato junto do código. Fakes copiados entre serviços divergem do real em semanas.</p></div>
+    <div class="note"><h3>Poucos testes contra o real</h3><p>Mantenha uma camada pequena de testes de integração com banco e filas reais (contêineres) para pegar o que os dublês não modelam: transações, tipos e erros de conexão.</p></div>
+    <div class="note"><h3>Relógio injetado também em produção</h3><p>Um <code>Clock</code> injetado em todo o código, e não só nos testes, permite simular viradas de dia e de fuso em ambientes de homologação.</p></div>
+    <div class="note"><h3>Revise testes que só verificam chamadas</h3><p>Testes cujo único assert é <code>verify</code> merecem revisão: muitas vezes deveriam conferir o estado. O exemplo 09 mostra como medir isso.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>Qual a diferença entre stub, mock, spy, fake e dummy?</summary><p>Dummy ocupa um parâmetro e não é usado. Stub devolve respostas fixas. Fake é uma implementação simplificada que funciona. Spy registra o que recebeu para conferência posterior. Mock traz expectativas e falha se a interação for diferente.</p></details><details><summary>Teste de estado ou de interação?</summary><p>Prefira estado: confere o que o usuário veria. Interação serve quando a chamada é o próprio resultado, como o envio de um e-mail ou a publicação de um evento.</p></details><details><summary>Por que o teste com mock quebrou na refatoração?</summary><p>Porque ele conferia a ordem das chamadas, que é um detalhe de implementação. O comportamento visível era o mesmo, mas a conversa interna mudou.</p></details><details><summary>Quando usar um fake em vez de um stub?</summary><p>Quando o teste precisa que a dependência tenha comportamento coerente ao longo de várias chamadas (guardar e ler). O stub responde sempre igual, e o fake mantém estado.</p></details><details><summary>Como saber se o fake é confiável?</summary><p>Rodando o mesmo conjunto de verificações (contrato) contra o fake e contra a implementação real. Se os dois passam, o fake não mente sobre o que o teste usa.</p></details><details><summary>Preciso de uma biblioteca de mocks?</summary><p>Não é obrigatório. Escritos à mão, os dublês deixam o papel de cada um explícito. Bibliotecas ajudam a evitar o texto repetitivo, mas encorajam o uso de mock onde um fake seria mais sólido.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Qual a diferença entre stub, mock, spy, fake e dummy?</summary><p>Dummy ocupa um parâmetro e não é usado. Stub devolve respostas fixas. Fake é uma implementação simplificada que funciona. Spy registra o que recebeu para conferência posterior. Mock traz expectativas e falha se a interação for diferente.</p></details>
+    <details><summary>Teste de estado ou de interação?</summary><p>Prefira estado: confere o que o usuário veria. Interação serve quando a chamada é o próprio resultado, como o envio de um e-mail ou a publicação de um evento.</p></details>
+    <details><summary>Quando usar um fake em vez de um stub?</summary><p>Quando o teste precisa que a dependência tenha comportamento coerente ao longo de várias chamadas (guardar e ler). O stub responde sempre igual, e o fake mantém estado.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Por que o teste com mock quebrou na refatoração?</summary><p>Porque ele conferia a ordem das chamadas, que é um detalhe de implementação. O comportamento visível era o mesmo, mas a conversa interna mudou.</p></details>
+    <details><summary>Como saber se o fake é confiável?</summary><p>Rodando o mesmo conjunto de verificações (contrato) contra o fake e contra a implementação real. Se os dois passam, o fake não mente sobre o que o teste usa.</p></details>
+    <details><summary>Preciso de uma biblioteca de mocks?</summary><p>Não é obrigatório. Escritos à mão, os dublês deixam o papel de cada um explícito. Bibliotecas ajudam a evitar o texto repetitivo, mas encorajam o uso de mock onde um fake seria mais sólido.</p></details>
+    <details><summary>Por que H2 em memória no lugar do PostgreSQL é um fake perigoso?</summary>
+      <p>Porque ele finge ser o mesmo banco sem ser: tipos, funções, bloqueios, isolamento e mensagens de erro diferem. O teste passa com uma consulta que o PostgreSQL recusa, ou o contrário.</p>
+      <p>A alternativa é um fake que não finge SQL (um mapa atrás da porta do repositório) para testar o caso de uso, e o banco real em contêiner para testar o adaptador.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um teste mocka o repositório, o serviço de e-mail, o relógio e o próprio objeto de domínio. O que você diria na revisão?</summary>
+      <p>Que o teste está verificando a implementação, não o comportamento. O objeto de domínio deveria ser real; o repositório, um fake; o relógio, um stub; e só o e-mail, um mock.</p>
+      <p class="fu"><b>Follow-up:</b> "Mas o domínio tem dependências pesadas." Então ele não está isolado, e o problema é de desenho, não de teste.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que mockar tudo deixa o teste "mais unitário".</p></details>
+    <details><summary>O teste passa, mas em produção o e-mail sai com o nome do aluno vazio. O mock do e-mail estava lá. Por quê?</summary>
+      <p>O teste verificou que <code>enviar</code> foi chamado, não com o quê. Um <code>verify(email).enviar(any())</code> aceita qualquer mensagem.</p>
+      <p class="fu"><b>Follow-up:</b> "Como corrigir sem acoplar ao texto todo?" Conferir os campos que importam (destinatário, nome) com um captor ou um matcher específico.</p>
+      <p class="pit"><b>Erro comum:</b> comparar a mensagem inteira e quebrar o teste a cada mudança de texto.</p></details>
+    <details><summary>A suíte com Spring leva 20 minutos, e cada classe de teste usa <code>@MockitoBean</code> num bean diferente. O que está acontecendo?</summary>
+      <p>Cada conjunto diferente de beans dublados exige um contexto novo, e o cache de contextos não é aproveitado.</p>
+      <p class="fu"><b>Follow-up:</b> "Como reduzir?" Padronizar uma configuração de teste com os mesmos dublês, e testar casos de uso sem Spring, com dublês à mão.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o tamanho do cache sem reduzir as combinações.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=7
 ./mvnw -q compile exec:java -Dexec.args=test-doubles</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/doubles/TestDoublesDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=07</code>.</p>
   <p class="hint">Cenários: caso de uso sem como testar, os cinco dublês, refatoração que quebra o mock e fake que mentia. Saída real da demo:</p>
   <pre class="where">==============================================================
 1. Antes: o caso de uso cria o próprio relógio, banco e e-mail

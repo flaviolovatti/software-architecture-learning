@@ -200,17 +200,137 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Test doubles (exemplo 07)</td><td>Dublês isolam as dependências; propriedades exploram a entrada. Combinam bem com um fake que respeita o contrato.</td></tr><tr><td>Mutation testing (exemplo 09)</td><td>Mede se os testes, inclusive os de propriedade, notam defeitos plantados.</td></tr><tr><td>Fuzzing</td><td>Parente próximo: gera entradas aleatórias para achar falhas, geralmente guiado por cobertura e sem uma propriedade explícita.</td></tr><tr><td>jqwik, QuickCheck, Hypothesis</td><td>Bibliotecas maduras que trazem geradores, encolhimento e reprodução por semente prontos.</td></tr><tr><td>Simulação determinística</td><td>A mesma ideia aplicada a sistemas inteiros, com tempo e falhas gerados a partir de uma semente.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A técnica nasceu com o QuickCheck em Haskell e ganhou uso industrial em Erlang. Hoje toda linguagem tem uma biblioteca com gerador, encolhimento e semente prontos, e a mesma ideia escalou para fuzzing guiado por cobertura e para a simulação de sistemas inteiros.</p>
+  <div class="cases">
+    <div class="case"><span class="who">QuviQ QuickCheck · Erlang na indústria</span><h3>Propriedades contra uma especificação de fornecedores</h3>
+      <p><b>Problema:</b> conferir componentes de software automotivo de vários fornecedores contra a mesma especificação.</p>
+      <p><b>Escolha:</b> escrever a especificação como modelo de estados e gerar sequências de chamadas contra cada implementação.</p>
+      <p><b>Por quê:</b> o encolhimento devolve a menor sequência que expõe a divergência, fácil de levar ao fornecedor.</p>
+      <p><b>Trade-off:</b> escrever o modelo é trabalho de especialista; o ganho aparece em sistemas grandes com especificação clara.</p></div>
+    <div class="case"><span class="who">jqwik · propriedades no JUnit 5</span><h3>A demo pronta na JVM</h3>
+      <p><b>Problema:</b> gerador, encolhedor e semente feitos à mão, como na demo, em cada projeto.</p>
+      <p><b>Escolha:</b> o jqwik roda como motor do JUnit Platform, com <code>@Property</code>, geradores (<code>Arbitraries</code>), casos de borda misturados e reexecução da semente que falhou.</p>
+      <p><b>Por quê:</b> o <code>Mesclar</code> da demo vira um teste de dez linhas na mesma suíte dos outros testes.</p>
+      <p><b>Trade-off:</b> mil tentativas por propriedade, por padrão, pesam em suítes grandes; ajuste por propriedade.</p></div>
+    <div class="case"><span class="who">Hypothesis · Python</span><h3>Banco de exemplos que falharam</h3>
+      <p><b>Problema:</b> uma falha aleatória na esteira some na execução seguinte.</p>
+      <p><b>Escolha:</b> guardar num banco local os exemplos que falharam e rodá-los primeiro na próxima vez.</p>
+      <p><b>Por quê:</b> responde a pergunta 3 da demo: a falha volta até ser corrigida.</p>
+      <p><b>Trade-off:</b> o banco precisa ser compartilhado (cache do CI) para a falha da esteira chegar à máquina de quem corrige.</p></div>
+    <div class="case"><span class="who">FoundationDB · simulação determinística</span><h3>Gerar falhas no sistema inteiro</h3>
+      <p><b>Problema:</b> bugs de banco distribuído aparecem com uma ordem rara de mensagens, quedas e relógios.</p>
+      <p><b>Escolha:</b> rodar o banco inteiro num simulador de um só processo, com rede, disco e tempo gerados a partir de uma semente.</p>
+      <p><b>Por quê:</b> qualquer falha encontrada é reproduzível com a mesma semente, como na demo, só que com o sistema inteiro.</p>
+      <p><b>Trade-off:</b> o código precisa ser escrito para rodar no simulador desde o início; adaptar depois é muito caro.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem quantos casos rodam, se as bordas aparecem e se uma falha pode ser reproduzida. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>jqwik</td><td class="param"><code>@Property(tries = ...)</code></td><td>quantos casos gerar</td><td><code>1000</code></td><td>baixar para 10 para a suíte ficar rápida e perder o poder do teste</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>afterFailure</code></td><td>o que rodar depois de uma falha</td><td><code>SAMPLE_FIRST</code> nas versões recentes</td><td>achar que a próxima execução gera tudo do zero</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>seed</code></td><td>fixa a sequência gerada</td><td>aleatória</td><td>deixar a semente fixa no código e testar sempre os mesmos casos</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>edgeCases</code></td><td>mistura casos de borda (0, vazio, mínimo, máximo)</td><td><code>MIXIN</code></td><td>desligar e nunca gerar a lista vazia</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>shrinking</code></td><td>quanto esforço gastar encolhendo</td><td><code>BOUNDED</code></td><td>desligar e receber contraexemplos de 300 elementos</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>maxDiscardRatio</code></td><td>casos descartados por filtro antes de desistir</td><td><code>5</code></td><td>filtrar demais em vez de gerar direto o que se quer</td></tr>
+      <tr><td>Hypothesis</td><td class="param"><code>max_examples</code></td><td>quantos casos gerar</td><td><code>100</code></td><td>comparar com o padrão do jqwik e achar que os dois testam o mesmo</td></tr>
+      <tr><td>Hypothesis</td><td class="param"><code>deadline</code></td><td>tempo máximo por caso</td><td><code>200 ms</code></td><td>falhas por tempo em CI lento confundidas com bugs</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="jq-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="jq-h">As propriedades do Mesclar com jqwik, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">MesclarProperties.java · duas propriedades</span>
+<pre><span class="k">class</span> MesclarProperties {
+  <span class="k">@Property</span>
+  <span class="k">boolean</span> preservaTamanho(
+      <span class="k">@ForAll</span> List&lt;Integer&gt; a, <span class="k">@ForAll</span> List&lt;Integer&gt; b) {
+    <span class="k">return</span> Mesclar.de(ord(a), ord(b)).size()
+        == a.size() + b.size();
+  }
+<span class="hl">  <span class="k">@Property</span></span>
+  <span class="k">boolean</span> igualAoOrdenarTudo(<span class="k">@ForAll</span> List&lt;Integer&gt; a,
+                             <span class="k">@ForAll</span> List&lt;Integer&gt; b) {
+    <span class="k">return</span> Mesclar.de(ord(a), ord(b)).equals(ord(concat(a, b)));
+  }
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">saída do jqwik · contraexemplo encolhido</span>
+<pre>MesclarProperties:preservaTamanho = FAILED
+  tries = 37
+  seed = -4316726521853045227
+<span class="hl">  Shrunk Sample: a = [0], b = [0]</span>
+  Original Sample: a = [12, -7, 12, 3], b = [12, 0]</pre>
+      <p class="hint">A segunda propriedade compara com uma versão lenta e óbvia. O contraexemplo encolhido mostra o bug das duplicatas da demo, e a semente na saída permite reproduzir a falha.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>A semente sempre no log</h3><p>Toda falha imprime a semente e o contraexemplo encolhido. Sem isso, a falha da esteira não chega à máquina de quem vai corrigir.</p></div>
+    <div class="note"><h3>Contraexemplo vira teste de exemplo</h3><p>Quando uma propriedade acha um bug, acrescente o contraexemplo como teste de exemplo com nome. Ele documenta o caso e roda mesmo se o gerador mudar.</p></div>
+    <div class="note"><h3>Tentativas diferentes por momento</h3><p>Rode poucas centenas de casos no pull request e dezenas de milhares numa execução agendada. A agendada acha os casos raros sem atrasar o merge.</p></div>
+    <div class="note"><h3>Meça o que é gerado</h3><p>Registre estatísticas da distribuição (tamanho das listas, proporção de duplicatas). Um gerador que quase nunca produz o caso difícil dá uma falsa segurança.</p></div>
+    <div class="note"><h3>Dados reais como semente do gerador</h3><p>Para parsers e serializadores, misture amostras anonimizadas de produção no gerador. Entradas reais trazem formatos que ninguém pensaria em gerar.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que é uma propriedade?</summary><p>Uma afirmação que deve valer para toda entrada válida, como "o resultado do merge tem o tamanho da soma das listas". Ela não depende de valores específicos.</p></details><details><summary>Por que encolher o contraexemplo?</summary><p>Um caso aleatório de dezesseis números esconde a causa. O caso mínimo, duas listas de um elemento igual, aponta direto para o ramo dos valores iguais.</p></details><details><summary>Como reproduzir uma falha que apareceu na esteira?</summary><p>Pela semente impressa na falha. Com a mesma semente, o gerador produz os mesmos casos e o encolhedor chega ao mesmo mínimo.</p></details><details><summary>Quantos casos rodar?</summary><p>Cem a mil por propriedade em cada commit costuma bastar, e execuções mais longas à noite ampliam a busca. Depende do gerador: quanto mais raro o caso que revela o bug, mais casos são necessários.</p></details><details><summary>Como achar boas propriedades?</summary><p>Procure invariantes (o que nunca muda), inversas (codificar e decodificar), idempotência (aplicar duas vezes dá o mesmo) e comparação com uma implementação simples e lenta.</p></details><details><summary>Isso substitui testes unitários?</summary><p>Não. O exemplo documenta casos de negócio com nome, e a propriedade varre o espaço de entradas atrás do que ninguém imaginou.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é uma propriedade?</summary><p>Uma afirmação que deve valer para toda entrada válida, como "o resultado do merge tem o tamanho da soma das listas". Ela não depende de valores específicos.</p></details>
+    <details><summary>Por que encolher o contraexemplo?</summary><p>Um caso aleatório de dezesseis números esconde a causa. O caso mínimo, duas listas de um elemento igual, aponta direto para o ramo dos valores iguais.</p></details>
+    <details><summary>Quantos casos rodar?</summary><p>Cem a mil por propriedade em cada commit costuma bastar, e execuções mais longas à noite ampliam a busca. Depende do gerador: quanto mais raro o caso que revela o bug, mais casos são necessários.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como reproduzir uma falha que apareceu na esteira?</summary><p>Pela semente impressa na falha. Com a mesma semente, o gerador produz os mesmos casos e o encolhedor chega ao mesmo mínimo.</p></details>
+    <details><summary>Como achar boas propriedades?</summary><p>Procure invariantes (o que nunca muda), inversas (codificar e decodificar), idempotência (aplicar duas vezes dá o mesmo) e comparação com uma implementação simples e lenta.</p></details>
+    <details><summary>Isso substitui testes unitários?</summary><p>Não. O exemplo documenta casos de negócio com nome, e a propriedade varre o espaço de entradas atrás do que ninguém imaginou.</p></details>
+    <details><summary>Como testar com propriedades um sistema com estado, como um carrinho ou uma fila?</summary>
+      <p>Gere sequências de comandos (adicionar, remover, finalizar) e rode cada uma em paralelo contra o sistema e contra um modelo simples, como uma lista em memória. Depois de cada comando, o estado observável dos dois deve coincidir.</p>
+      <p>O encolhimento reduz a sequência à menor que diverge, o que costuma revelar exatamente a ordem de operações que causa o bug.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>A propriedade escrita é <code>ordenar(lista) == lista.stream().sorted().toList()</code> para testar a própria função de ordenar. Está bom?</summary>
+      <p>Só se a função comparada for de fato outra implementação, simples e confiável. Se ela repete a lógica testada, a propriedade só prova que o código é igual a si mesmo.</p>
+      <p class="fu"><b>Follow-up:</b> "E sem um oráculo?" Use invariantes: o resultado está em ordem, tem o mesmo tamanho e os mesmos elementos.</p>
+      <p class="pit"><b>Erro comum:</b> copiar o algoritmo para dentro do teste.</p></details>
+    <details><summary>A propriedade falhou na esteira uma vez e passou nas dez seguintes. O que fazer?</summary>
+      <p>Pegar a semente do log, reproduzir localmente e acrescentar o contraexemplo como teste fixo. Uma falha rara é justamente o que a técnica serve para achar.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a semente não reproduzir?" Então há não determinismo fora do gerador (relógio, ordem de um mapa, concorrência), e isso também é um bug.</p>
+      <p class="pit"><b>Erro comum:</b> marcar o teste como instável e desligá-lo.</p></details>
+    <details><summary>O gerador produz pedidos com valores aleatórios, e 95% são descartados por um filtro de "pedido válido". Qual o problema?</summary>
+      <p>O teste gasta tempo descartando, e o pouco que sobra pode estar concentrado em casos fáceis. O gerador deve construir pedidos válidos diretamente.</p>
+      <p class="fu"><b>Follow-up:</b> "E se eu também quiser testar pedidos inválidos?" Faça outro gerador e outra propriedade para eles.</p>
+      <p class="pit"><b>Erro comum:</b> subir o limite de descarte até o teste passar.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=8
 ./mvnw -q compile exec:java -Dexec.args=property-based</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/property/PropertyBasedDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=08</code>.</p>
   <p class="hint">Cenários: exemplos verdes com bug escondido, a propriedade achando e encolhendo, o código corrigido e a reprodução por semente. Saída real da demo:</p>
   <pre class="where">========================================
 1. Três testes por exemplo, todos verdes

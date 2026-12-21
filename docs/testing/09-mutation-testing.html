@@ -143,17 +143,136 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Test doubles (exemplo 07)</td><td>Um mock que só confere chamadas deixa muitos mutantes vivos: bom indicador de teste fraco.</td></tr><tr><td>Property-based testing (exemplo 08)</td><td>Propriedades costumam matar mais mutantes por teste, porque varrem a entrada.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Mesma ideia de transformar uma preocupação numa verificação automática na esteira.</td></tr><tr><td>PIT, Stryker, mutmut</td><td>Ferramentas que fazem isto em escala, mutando o bytecode (PIT, no Java) em vez do fonte.</td></tr><tr><td>Cobertura de linhas e de ramos</td><td>Continua útil para achar código nunca executado. Mutação mede se o que foi executado foi conferido.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Durante décadas, mutation testing foi caro demais para uso diário. Duas mudanças o trouxeram para o mercado: mutar o bytecode em vez do fonte, e mutar só o código alterado, mostrando o resultado na revisão. A demo compila cada mutante do fonte; as ferramentas abaixo fazem o mesmo em escala.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · mutantes na revisão de código</span><h3>Só as linhas alteradas, e só os mutantes úteis</h3>
+      <p><b>Problema:</b> rodar todos os mutantes num repositório do tamanho do Google é impossível, e uma pontuação geral ninguém lê.</p>
+      <p><b>Escolha:</b> gerar poucos mutantes por linha alterada, filtrar os que tendem a ser irrelevantes (logs, por exemplo) e mostrar os sobreviventes como comentários na revisão.</p>
+      <p><b>Por quê:</b> quem escreveu o código vê um teste que falta no momento em que ainda está mexendo nele.</p>
+      <p><b>Trade-off:</b> não há uma pontuação do projeto; mede-se se os autores acham os comentários úteis.</p></div>
+    <div class="case"><span class="who">PIT · mutação de bytecode na JVM</span><h3>A ferramenta padrão em Java</h3>
+      <p><b>Problema:</b> compilar cada mutante a partir do fonte, como a demo, leva minutos por mutante.</p>
+      <p><b>Escolha:</b> mutar o bytecode em memória e rodar só os testes que cobrem a linha mutada.</p>
+      <p><b>Por quê:</b> centenas de mutantes rodam em minutos, com relatório de sobreviventes por linha.</p>
+      <p><b>Trade-off:</b> em módulos grandes ainda é lento para todo commit; use análise incremental ou só o código alterado.</p></div>
+    <div class="case"><span class="who">Stryker · JavaScript, C# e Scala</span><h3>Limites que reprovam o build</h3>
+      <p><b>Problema:</b> a pontuação existe, mas ninguém age sobre ela.</p>
+      <p><b>Escolha:</b> limites alto e baixo para cor do relatório, e um limite de quebra que reprova o build; o modo incremental reaproveita resultados anteriores.</p>
+      <p><b>Por quê:</b> a pontuação vira uma catraca, como a do exemplo 06.</p>
+      <p><b>Trade-off:</b> um limite alto num código antigo trava o time; comece pelo valor atual.</p></div>
+    <div class="case"><span class="who">Descartes · mutação extrema</span><h3>Apagar o corpo do método inteiro</h3>
+      <p><b>Problema:</b> muitos mutantes de operador por linha custam caro em projetos grandes.</p>
+      <p><b>Escolha:</b> um motor para o PIT que troca o corpo de cada método por um retorno vazio ou padrão; se nenhum teste falha, o método é pseudotestado.</p>
+      <p><b>Por quê:</b> muito menos mutantes, e acha exatamente o caso "cobertura de 100% sem assert" da demo.</p>
+      <p><b>Trade-off:</b> não pega erros finos de fronteira (<code>&lt;</code> por <code>&lt;=</code>); serve como primeira passada.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem quanto a rodada custa, quais mutantes são gerados e se a pontuação reprova o build. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PIT</td><td class="param"><code>targetClasses</code></td><td>quais classes são mutadas</td><td>o grupo do projeto</td><td>mutar DTOs e código gerado, inflando o tempo e os sobreviventes</td></tr>
+      <tr><td>PIT</td><td class="param"><code>mutators</code></td><td>quais tipos de mutação aplicar</td><td><code>DEFAULTS</code></td><td>ligar <code>ALL</code> de início e afogar o time em mutantes equivalentes</td></tr>
+      <tr><td>PIT</td><td class="param"><code>threads</code></td><td>execução paralela dos mutantes</td><td><code>1</code></td><td>deixar 1 numa máquina com muitos núcleos</td></tr>
+      <tr><td>PIT</td><td class="param"><code>timeoutConstant</code> e <code>timeoutFactor</code></td><td>quando um mutante que trava é dado como morto</td><td><code>4000 ms</code> e <code>1.25</code></td><td>testes lentos em CI viram falsos "timed out"</td></tr>
+      <tr><td>PIT</td><td class="param"><code>mutationThreshold</code></td><td>pontuação mínima para o build passar</td><td><code>0</code></td><td>gerar relatório sem limite e nunca agir</td></tr>
+      <tr><td>PIT</td><td class="param"><code>withHistory</code></td><td>reaproveita resultados da rodada anterior</td><td>desligado</td><td>rodar tudo do zero em cada pull request</td></tr>
+      <tr><td>Stryker</td><td class="param"><code>thresholds.break</code></td><td>pontuação abaixo da qual o build falha</td><td><code>null</code> (não falha)</td><td>configurar <code>high</code> e <code>low</code> e esquecer o <code>break</code></td></tr>
+      <tr><td>Stryker</td><td class="param"><code>incremental</code></td><td>só testa mutantes de código ou testes alterados</td><td><code>false</code></td><td>arquivo incremental fora do cache do CI</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pit-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pit-h">PIT no Maven e um mutante sobrevivente, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">pom.xml · PIT com limite e histórico</span>
+<pre>&lt;plugin&gt;
+  &lt;groupId&gt;org.pitest&lt;/groupId&gt;
+  &lt;artifactId&gt;pitest-maven&lt;/artifactId&gt;
+  &lt;configuration&gt;
+    &lt;targetClasses&gt;loja.frete.*&lt;/targetClasses&gt;
+    &lt;threads&gt;4&lt;/threads&gt;
+    &lt;withHistory&gt;true&lt;/withHistory&gt;
+<span class="hl">    &lt;mutationThreshold&gt;80&lt;/mutationThreshold&gt;</span>
+  &lt;/configuration&gt;
+&lt;/plugin&gt;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">relatório · Frete.java linha 14</span>
+<pre><span class="k">if</span> (peso &gt; LIMITE) <span class="k">return</span> base + extra;
+<span class="hl">changed conditional boundary → SURVIVED</span>
+<span class="c">// nenhum teste usa peso == LIMITE</span>
+
+<span class="k">@Test void</span> pesoNoLimiteNaoPagaExtra() {
+  assertThat(frete.de(LIMITE)).isEqualTo(base);
+}</pre>
+      <p class="hint">É o caso da pergunta 4 da demo: o mutante de fronteira sobrevive até que um teste use exatamente o valor do limite.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Só o que mudou no pull request</h3><p>Rode a mutação sobre as classes alteradas, com histórico reaproveitado. A rodada completa fica agendada e serve para tendência, não para bloquear.</p></div>
+    <div class="note"><h3>Comece pelo código que mais importa</h3><p>Aponte a ferramenta para regras de negócio (preço, frete, elegibilidade) antes de controladores e mapeamentos. É onde um teste fraco custa dinheiro.</p></div>
+    <div class="note"><h3>Limite como catraca</h3><p>Defina o limite na pontuação atual e suba aos poucos. Um limite ideal imposto de uma vez é desligado na primeira semana.</p></div>
+    <div class="note"><h3>Registre os equivalentes</h3><p>Mutantes equivalentes conhecidos são marcados ou excluídos com comentário. Sem isso, o time investiga os mesmos sobreviventes em toda rodada.</p></div>
+    <div class="note"><h3>Testes estáveis antes de mutação</h3><p>Um teste instável faz mutantes parecerem mortos ou vivos ao acaso. Resolva a instabilidade primeiro, ou a pontuação não significa nada.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>Qual a diferença entre cobertura e pontuação de mutação?</summary><p>A cobertura mede o que foi executado. A pontuação mede o que foi conferido: quantos defeitos plantados algum teste notou.</p></details><details><summary>O que é um mutante sobrevivente?</summary><p>Uma versão com um defeito que passou em toda a suíte. É um teste que falta, ou um mutante equivalente.</p></details><details><summary>O que é um mutante equivalente?</summary><p>Uma alteração que não muda o comportamento, como trocar `x * 1` por `x / 1`. Nenhum teste pode matá-lo, e por isso se descarta ou se aceita na meta.</p></details><details><summary>Por que os testes de fronteira matam tantos mutantes?</summary><p>Operadores como `<=` e `>` só se distinguem em cima do valor limite. Um teste em 500 g e outro em 501 g são os únicos que diferenciam `<=` de `<`.</p></details><details><summary>Dá para rodar isso em todo commit?</summary><p>Não em tudo. Rode só sobre as linhas alteradas, com limite de tempo, e deixe a varredura completa para a noite.</p></details><details><summary>Qual pontuação eu devo buscar?</summary><p>Um patamar estável e crescente para o código de negócio crítico, em vez de um número mágico. A conversa útil é sobre cada sobrevivente.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Qual a diferença entre cobertura e pontuação de mutação?</summary><p>A cobertura mede o que foi executado. A pontuação mede o que foi conferido: quantos defeitos plantados algum teste notou.</p></details>
+    <details><summary>O que é um mutante sobrevivente?</summary><p>Uma versão com um defeito que passou em toda a suíte. É um teste que falta, ou um mutante equivalente.</p></details>
+    <details><summary>Por que os testes de fronteira matam tantos mutantes?</summary><p>Operadores como `<=` e `>` só se distinguem em cima do valor limite. Um teste em 500 g e outro em 501 g são os únicos que diferenciam `<=` de `<`.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que é um mutante equivalente?</summary><p>Uma alteração que não muda o comportamento, como trocar `x * 1` por `x / 1`. Nenhum teste pode matá-lo, e por isso se descarta ou se aceita na meta.</p></details>
+    <details><summary>Dá para rodar isso em todo commit?</summary><p>Não em tudo. Rode só sobre as linhas alteradas, com limite de tempo, e deixe a varredura completa para a noite.</p></details>
+    <details><summary>Qual pontuação eu devo buscar?</summary><p>Um patamar estável e crescente para o código de negócio crítico, em vez de um número mágico. A conversa útil é sobre cada sobrevivente.</p></details>
+    <details><summary>Por que a mutação é feita sobre o bytecode, e não sobre o código-fonte?</summary>
+      <p>Porque compilar cada mutante é o passo mais caro. Mutar o bytecode em memória evita a compilação e permite carregar o mutante direto na JVM de teste, rodando só os testes que cobrem aquela linha.</p>
+      <p>O custo é que algumas mutações não correspondem a uma mudança simples no fonte, e o relatório precisa mapear de volta para a linha original.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O projeto tem 95% de cobertura e 40% de pontuação de mutação. O que isso diz?</summary>
+      <p>Que boa parte do código é executada sem que o resultado seja conferido: testes sem assert, asserts fracos, ou só verificação de chamadas em mocks.</p>
+      <p class="fu"><b>Follow-up:</b> "Por onde começar?" Pelos sobreviventes nas regras de negócio, lendo o relatório linha a linha, e não pela pontuação geral.</p>
+      <p class="pit"><b>Erro comum:</b> concluir que a ferramenta está errada porque a cobertura é alta.</p></details>
+    <details><summary>A rodada de PIT leva 50 minutos e o time quer desligar. O que você propõe?</summary>
+      <p>Restringir as classes mutadas ao domínio, usar histórico e mais threads, e rodar só o código alterado no pull request. A rodada completa vai para a madrugada.</p>
+      <p class="fu"><b>Follow-up:</b> "E se ainda for lento?" Os testes provavelmente são lentos; a mutação só multiplica isso. Vale olhar os testes primeiro.</p>
+      <p class="pit"><b>Erro comum:</b> trocar para um conjunto menor de mutadores até ninguém mais achar nada.</p></details>
+    <details><summary>Um mutante que troca <code>log.debug(...)</code> por nada sobrevive. É preciso testar isso?</summary>
+      <p>Normalmente não: o log não é comportamento que o usuário vê. Esse tipo de mutante deve ser excluído da configuração.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o log for de auditoria?" Então é requisito, e o teste deve conferir que o registro foi gravado.</p>
+      <p class="pit"><b>Erro comum:</b> escrever testes para matar todo mutante, inclusive os irrelevantes.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 5 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=9
 ./mvnw -q compile exec:java -Dexec.args=mutation-testing</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/mutation/MutationTestingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=09</code>.</p>
   <p class="hint">Cenários: cobertura enganosa, os dez mutantes, a suíte fraca (40%), a suíte forte (100%) e o mutante equivalente. Rode a partir da raiz do projeto. Saída real da demo:</p>
   <pre class="where">========================================================
 1. Cobertura de linhas: 100%, e nenhum erro seria notado
