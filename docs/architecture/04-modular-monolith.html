@@ -234,17 +234,137 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Microsserviços</td><td>Mesma ideia de fronteira, com rede no meio. Um módulo bem isolado pode ser extraído depois: o cenário 4 troca o catálogo local por um remoto sem mudar a matrícula.</td></tr><tr><td>Clean Architecture (exemplo 01)</td><td>Organiza o interior de um módulo (camadas e dependências), enquanto o monolito modular organiza o conjunto de módulos.</td></tr><tr><td>Contextos delimitados (exemplo 03)</td><td>Dizem onde traçar as fronteiras. O monolito modular é uma forma de impô-las.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>O verificador de módulos é uma fitness function: uma regra de arquitetura rodando como teste.</td></tr><tr><td>Java Platform Module System</td><td>Impõe fronteiras no compilador e na JVM, ao custo de configuração. O package-private mais um verificador cobrem a maior parte do benefício com menos cerimônia.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O monolito modular voltou à pauta quando empresas grandes contaram que manter um processo só, com fronteiras fortes por dentro, saía mais barato do que dezenas de serviços. As ferramentas abaixo fazem o papel do <code>VerificadorDeModulos</code> e do <code>Barramento</code> do exemplo, cada uma no seu ecossistema.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Shopify · componentização e Packwerk</span><h3>Fronteiras dentro de um monolito Rails gigante</h3>
+      <p><b>Problema:</b> milhões de linhas num só código, com qualquer classe chamando qualquer outra.</p>
+      <p><b>Escolha:</b> dividir o código em componentes por domínio e criar o Packwerk, que lista as dependências entre pacotes e reprova as não declaradas.</p>
+      <p><b>Por quê:</b> manter um deploy só e ganhar times independentes no código, sem a operação de centenas de serviços.</p>
+      <p><b>Trade-off:</b> a verificação é estática e há muitas violações antigas registradas como dívida; a fronteira melhora aos poucos, não de uma vez.</p></div>
+    <div class="case"><span class="who">Spring Modulith · módulos verificados e eventos</span><h3>O verificador e o barramento prontos para Spring Boot</h3>
+      <p><b>Problema:</b> fazer em Java o que o exemplo faz à mão: API pública por módulo, interior invisível, fatos entre módulos.</p>
+      <p><b>Escolha:</b> pacotes de primeiro nível viram módulos, <code>verify()</code> reprova ciclos e acesso ao interior, e o registro de publicação de eventos guarda cada evento até o ouvinte terminar.</p>
+      <p><b>Por quê:</b> o ouvinte de outro módulo pode falhar sem perder o fato, que é o problema que o outbox resolve entre serviços (exemplo 42 do design-pattern-learning).</p>
+      <p><b>Trade-off:</b> amarra a convenção de pacotes ao Spring; sem rodar o teste de verificação no build, as fronteiras são só nomes de pasta.</p></div>
+    <div class="case"><span class="who">Gradle e Maven · um módulo de build por módulo</span><h3>A fronteira no compilador</h3>
+      <p><b>Problema:</b> package-private não chega para proteger subpacotes, e um teste de arquitetura pode ser esquecido.</p>
+      <p><b>Escolha:</b> cada módulo vira um subprojeto com um subprojeto <code>api</code>; os outros dependem só da API.</p>
+      <p><b>Por quê:</b> a classe interna nem aparece no classpath de quem não deve usá-la, e o build incremental fica mais rápido.</p>
+      <p><b>Trade-off:</b> mais arquivos de build e mais atrito para mover código entre módulos enquanto as fronteiras ainda estão mudando.</p></div>
+    <div class="case"><span class="who">Amazon Prime Video · de volta ao processo único</span><h3>Quando a rede era o problema</h3>
+      <p><b>Problema:</b> um sistema de monitoramento de qualidade de vídeo em funções e orquestração distribuídas ficou caro e bateu em limites de escala.</p>
+      <p><b>Escolha:</b> juntar os componentes num só processo, mantendo a separação lógica entre eles.</p>
+      <p><b>Por quê:</b> o time relatou redução grande de custo; os componentes trocavam muitos dados e a rede no meio não trazia ganho.</p>
+      <p><b>Trade-off:</b> perdeu-se a escala independente de cada parte, aceitável porque elas escalavam juntas de qualquer forma.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem se a fronteira entre módulos é verificada e se um fato entre módulos pode se perder. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Spring Modulith</td><td class="param"><code>@ApplicationModuleListener</code></td><td>ouvinte assíncrono, depois do commit, em transação nova</td><td>—</td><td>usar <code>@EventListener</code> síncrono e fazer o módulo de origem falhar junto</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>spring.modulith.events.republish-outstanding-events-on-restart</code></td><td>republica eventos incompletos ao subir</td><td><code>false</code></td><td>achar que eventos não concluídos são reprocessados sozinhos</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>spring.modulith.events.completion-mode</code></td><td>o que fazer com o registro de evento concluído</td><td><code>UPDATE</code></td><td>tabela de publicações crescendo sem limpeza</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>spring.modulith.events.jdbc.schema-initialization.enabled</code></td><td>cria a tabela do registro de eventos</td><td><code>false</code></td><td>subir em produção sem a tabela criada pela migração</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>@ApplicationModuleTest(mode = ...)</code></td><td>quanto do contexto o teste do módulo sobe</td><td><code>STANDALONE</code></td><td>subir todos os módulos em cada teste e esconder dependências</td></tr>
+      <tr><td>Gradle</td><td class="param"><code>api</code> × <code>implementation</code></td><td>se a dependência vaza para quem usa o módulo</td><td>—</td><td>usar <code>api</code> em tudo e expor o interior por transitividade</td></tr>
+      <tr><td>Packwerk</td><td class="param"><code>enforce_dependencies</code></td><td>reprova dependências não declaradas no pacote</td><td>desligado</td><td>ligar e congelar todas as violações para sempre</td></tr>
+      <tr><td>JPMS</td><td class="param"><code>exports</code> em <code>module-info.java</code></td><td>só pacotes exportados são acessíveis</td><td>nada exportado</td><td>exportar tudo para "fazer compilar"</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="evt-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="evt-h">Fatos entre módulos e teste de fronteira, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">certificados/EmissorDeCertificado.java · reage a um fato da matrícula</span>
+<pre><span class="k">@Component</span>
+<span class="k">class</span> EmissorDeCertificado {
+<span class="hl">  <span class="k">@ApplicationModuleListener</span></span>
+  <span class="k">void</span> on(CursoConcluido fato) {
+    <span class="c">// roda depois do commit da matrícula,</span>
+    <span class="c">// numa transação própria; se falhar,</span>
+    <span class="c">// o evento fica registrado como incompleto</span>
+    emitir(fato.aluno(), fato.curso());
+  }
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">certificados/CertificadosTest.java · o módulo sozinho</span>
+<pre><span class="k">@ApplicationModuleTest</span>
+<span class="k">class</span> CertificadosTest {
+  <span class="k">@Test void</span> emite(Scenario s) {
+<span class="hl">    s.publish(<span class="k">new</span> CursoConcluido(<span class="c">"ana"</span>, <span class="c">"java"</span>))</span>
+     .andWaitForStateChange(() -&gt; repo.count())
+     .andVerify(n -&gt; assertThat(n).isEqualTo(1));
+  }
+}</pre>
+      <p class="hint">É o cenário do <code>Barramento</code> do exemplo: certificados conhece só <code>matricula.api.CursoConcluido</code>. O teste sobe só o módulo e falha se ele depender do interior de outro.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Verificação de fronteira no build, não no wiki</h3><p>O teste que reprova dependências entre módulos roda em todo pull request. Exceções ficam numa lista revisada, com dono e data para sair.</p></div>
+    <div class="note"><h3>Esquema ou usuário de banco por módulo</h3><p>Cada módulo tem as suas tabelas e só ele as acessa. Junções entre tabelas de módulos diferentes são o sinal mais claro de que a fronteira foi atravessada.</p></div>
+    <div class="note"><h3>Monitore eventos incompletos</h3><p>Conte as publicações não concluídas e há quanto tempo estão paradas. Um ouvinte quebrado não derruba o sistema, mas deixa certificados sem emitir em silêncio.</p></div>
+    <div class="note"><h3>Métricas e logs com o nome do módulo</h3><p>Marque cada métrica e log com o módulo de origem. Isso mostra qual módulo consome mais CPU e memória, e é a evidência para decidir uma extração.</p></div>
+    <div class="note"><h3>Um deploy, vários donos</h3><p>Defina donos de código por pasta de módulo. O deploy é único, mas a revisão e a responsabilidade por incidentes seguem o módulo.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que diferencia um monolito modular de um monolito comum?</summary><p>As fronteiras. No monolito comum qualquer classe chama qualquer outra. No modular, cada módulo tem uma API e um interior privado, e isso é verificado automaticamente.</p></details><details><summary>Por que não ir direto para microsserviços?</summary><p>Porque a dificuldade de separar costuma ser o acoplamento, e a rede só o torna mais caro. Resolver as fronteiras dentro do processo é mais barato, e o resultado é a base de uma extração futura.</p></details><details><summary>Como o Java ajuda a impor a fronteira?</summary><p>Com classes <em>package-private</em>: só a interface da API e a fábrica são públicas. Para o que o compilador não cobre, um teste de arquitetura como o desta demo.</p></details><details><summary>Como os módulos se falam?</summary><p>Por chamadas à API do outro módulo (perguntas e comandos) ou por fatos publicados (reações). A API cria uma dependência de um sentido; os fatos nem isso.</p></details><details><summary>E o banco de dados?</summary><p>Cada módulo é dono das suas tabelas, e ninguém lê as tabelas de outro. É a mesma regra aplicada aos dados, e é o que mais costuma ser violado.</p></details><details><summary>Quando extrair um módulo para serviço?</summary><p>Quando há uma necessidade real: escala diferente, ciclo de release próprio, requisito de isolamento. A API e os fatos já existem, então a extração é trocar uma implementação, como no cenário 4.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que diferencia um monolito modular de um monolito comum?</summary><p>As fronteiras. No monolito comum qualquer classe chama qualquer outra. No modular, cada módulo tem uma API e um interior privado, e isso é verificado automaticamente.</p></details>
+    <details><summary>Por que não ir direto para microsserviços?</summary><p>Porque a dificuldade de separar costuma ser o acoplamento, e a rede só o torna mais caro. Resolver as fronteiras dentro do processo é mais barato, e o resultado é a base de uma extração futura.</p></details>
+    <details><summary>Como o Java ajuda a impor a fronteira?</summary><p>Com classes <em>package-private</em>: só a interface da API e a fábrica são públicas. Para o que o compilador não cobre, um teste de arquitetura como o desta demo.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como os módulos se falam?</summary><p>Por chamadas à API do outro módulo (perguntas e comandos) ou por fatos publicados (reações). A API cria uma dependência de um sentido; os fatos nem isso.</p></details>
+    <details><summary>E o banco de dados?</summary><p>Cada módulo é dono das suas tabelas, e ninguém lê as tabelas de outro. É a mesma regra aplicada aos dados, e é o que mais costuma ser violado.</p></details>
+    <details><summary>Quando extrair um módulo para serviço?</summary><p>Quando há uma necessidade real: escala diferente, ciclo de release próprio, requisito de isolamento. A API e os fatos já existem, então a extração é trocar uma implementação, como no cenário 4.</p></details>
+    <details><summary>Como garantir que um evento entre módulos não se perca se o ouvinte falhar?</summary>
+      <p>Grave o evento na mesma transação da mudança que o gerou, e marque-o como concluído só quando o ouvinte terminar. Na falha, o evento continua registrado e pode ser republicado. É o outbox dentro do processo.</p>
+      <p>O ouvinte precisa ser idempotente, porque a republicação pode entregar o mesmo fato duas vezes.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O módulo de relatórios precisa de dados de cinco módulos, e a solução proposta é um SELECT com joins entre as tabelas deles. O que você sugere?</summary>
+      <p>Relatórios são um caso legítimo de leitura cruzada, mas o join prende o relatório ao esquema interno de cinco módulos. A alternativa é um modelo de leitura próprio, alimentado pelos fatos publicados por eles.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o relatório precisa ser exato no instante?" Então peça os dados pela API de cada módulo, ou aceite uma view publicada com dono e contrato.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que no monolito "tudo está no mesmo banco, então pode".</p></details>
+    <details><summary>O verificador acusa um ciclo: matrícula chama catálogo, e catálogo chama matrícula para contar alunos. Como quebrar?</summary>
+      <p>Uma das direções vira fato: a matrícula publica <code>AlunoMatriculado</code>, e o catálogo mantém a contagem. Ou a contagem sai do catálogo e fica na matrícula, que é dona da informação.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que ciclo é tão ruim?" Os dois módulos não podem mais mudar, ser testados ou extraídos separadamente: viraram um módulo só com duas pastas.</p>
+      <p class="pit"><b>Erro comum:</b> criar um terceiro módulo "comum" e mover para lá o que causa o ciclo.</p></details>
+    <details><summary>O catálogo usa 70% da CPU nos picos. É hora de extrair para um serviço?</summary>
+      <p>Talvez. Primeiro veja se é escala de leitura, que cache ou réplicas no próprio monolito resolvem. Extrair faz sentido se o catálogo precisa escalar, ser implantado ou falhar separado.</p>
+      <p class="fu"><b>Follow-up:</b> "O que torna a extração barata?" Uma API pequena e fatos já em uso: a matrícula não percebe se o catálogo é local ou remoto, como no cenário 4 da demo.</p>
+      <p class="pit"><b>Erro comum:</b> extrair e manter o banco compartilhado.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=4
 ./mvnw -q compile exec:java -Dexec.args=modular-monolith</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/modular/ModularMonolithDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=04</code>.</p>
   <p class="hint">Cenários: bola de lama, módulos, verificador de fronteiras e extração de um módulo. Saída real da demo:</p>
   <pre class="where">===============================================================
 1. Antes: todo módulo chama as entranhas dos outros, e há ciclo

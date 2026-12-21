@@ -160,17 +160,138 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>DDD tático (exemplo 02)</td><td>Dentro de cada contexto, agregados, entidades e objetos de valor modelam as regras.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>Contextos viram módulos com fronteira imposta no código, ainda no mesmo processo.</td></tr><tr><td>Microsserviços</td><td>Um contexto delimitado é um bom candidato a serviço, mas não precisa virar serviço. Contexto é uma fronteira de modelo, serviço é uma fronteira de implantação.</td></tr><tr><td>Adapter (design-pattern-learning)</td><td>O padrão de código por trás de cada tradução. A camada anticorrupção é um Adapter com a responsabilidade de proteger o modelo.</td></tr><tr><td>Strangler Fig (exemplo 05)</td><td>Costuma usar uma camada anticorrupção entre o sistema novo e o legado.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Contextos delimitados são desenhados antes de ser codificados: o mercado usa oficinas de descoberta para achar as fronteiras, mapas de contexto para registrar as relações, e registros de esquema para manter a linguagem publicada estável entre equipes. A camada anticorrupção, com o roteador do Strangler Fig, tem o seu lado de ferramentas no exemplo 43 do design-pattern-learning.</p>
+  <div class="cases">
+    <div class="case"><span class="who">EventStorming · Alberto Brandolini</span><h3>Achar as fronteiras com quem conhece o negócio</h3>
+      <p><b>Problema:</b> times técnicos desenhando contextos por tabela ou por tela, e acertando a fronteira errada.</p>
+      <p><b>Escolha:</b> uma oficina com especialistas do negócio que espalham os eventos do domínio numa parede, em ordem; as fronteiras aparecem onde a linguagem muda ("livro" no catálogo, "item" no estoque, "volume" na entrega).</p>
+      <p><b>Por quê:</b> a pergunta "como saber onde traçar a fronteira?" é respondida com pessoas, não com o banco de dados.</p>
+      <p><b>Trade-off:</b> exige tempo dos especialistas e facilitação experiente; sem isso, vira um quadro de post-its sem decisão.</p></div>
+    <div class="case"><span class="who">Context Mapper · mapa de contextos como código</span><h3>As relações escritas e versionadas</h3>
+      <p><b>Problema:</b> o mapa de contextos existe num slide de dois anos atrás, e ninguém sabe quem depende de quem.</p>
+      <p><b>Escolha:</b> uma linguagem para declarar contextos e relações (cliente-fornecedor, conformista, camada anticorrupção, serviço de host aberto, linguagem publicada), que gera diagramas.</p>
+      <p><b>Por quê:</b> o mapa entra no repositório e muda com o código, em pull request.</p>
+      <p><b>Trade-off:</b> mais um artefato para manter; vale quando muitas equipes compartilham o mesmo mapa.</p></div>
+    <div class="case"><span class="who">Confluent Schema Registry · Avro e Protobuf</span><h3>A linguagem publicada com regra de compatibilidade</h3>
+      <p><b>Problema:</b> o catálogo muda o evento <code>LivroPublicado</code> e o estoque quebra no deploy seguinte.</p>
+      <p><b>Escolha:</b> o esquema de cada evento é registrado, e o registro recusa versões novas que quebram os leitores conforme a regra de compatibilidade.</p>
+      <p><b>Por quê:</b> é a <code>LivroPublicado</code> do exemplo com uma garantia automática: o contrato entre contextos não muda sem querer.</p>
+      <p><b>Trade-off:</b> mudanças incompatíveis exigem um tópico ou evento novo e um período de convivência.</p></div>
+    <div class="case"><span class="who">Spring Modulith · contextos como módulos</span><h3>A fronteira no mesmo processo</h3>
+      <p><b>Problema:</b> separar contextos sem pagar o custo de microsserviços.</p>
+      <p><b>Escolha:</b> um pacote de primeiro nível por contexto; só os tipos expostos (interfaces nomeadas) são visíveis para os outros, e a comunicação é por eventos.</p>
+      <p><b>Por quê:</b> contexto é fronteira de modelo, não de implantação, como diz a pergunta 2 do exemplo; o monolito modular é o exemplo 04.</p>
+      <p><b>Trade-off:</b> a fronteira é verificada por teste, não pela rede; o banco compartilhado ainda permite atalhos por SQL.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem o que atravessa a fronteira entre contextos e como o contrato evolui. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Schema Registry</td><td class="param"><code>compatibility</code></td><td>quais mudanças de esquema são aceitas</td><td><code>BACKWARD</code></td><td><code>NONE</code> "para destravar um deploy" e quebrar os consumidores</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>value.subject.name.strategy</code></td><td>como o assunto do esquema é nomeado</td><td><code>TopicNameStrategy</code></td><td>vários tipos de evento no mesmo tópico com a estratégia padrão, e um bloqueando o outro</td></tr>
+      <tr><td>Avro</td><td class="param"><code>default</code> em campos novos</td><td>leitores novos leem dados antigos</td><td>sem default</td><td>campo novo sem default, recusado pela compatibilidade ou quebrando leitores</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>@ApplicationModule(allowedDependencies = ...)</code></td><td>de quais contextos este pode depender</td><td>da API pública de todos</td><td>dependências cruzadas crescendo sem ninguém decidir</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>@NamedInterface</code></td><td>expõe um subpacote como parte da API do módulo</td><td>só o pacote raiz é público</td><td>pôr tipos internos no pacote raiz e expô-los a todos</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>ApplicationModules.of(App.class).verify()</code></td><td>falha o teste em dependências não permitidas e ciclos</td><td>—</td><td>não rodar a verificação no build</td></tr>
+      <tr><td>Jackson</td><td class="param"><code>FAIL_ON_UNKNOWN_PROPERTIES</code></td><td>leitor estrito ou tolerante</td><td><code>true</code> no Jackson; o Spring Boot desliga</td><td>leitor estrito num consumidor de outro contexto: qualquer campo novo quebra</td></tr>
+      <tr><td>Context Mapper</td><td class="param">relação <code>[U,OHS,PL] -&gt; [D,ACL]</code></td><td>declara fornecedor com linguagem publicada e consumidor com ACL</td><td>—</td><td>mapa que não reflete as integrações reais</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">A linguagem publicada com esquema e os contextos como módulos, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">LivroPublicado.avsc · o contrato entre catálogo e estoque</span>
+<pre>{
+  <span class="c">"type"</span>: <span class="c">"record"</span>,
+  <span class="c">"name"</span>: <span class="c">"LivroPublicado"</span>,
+  <span class="c">"namespace"</span>: <span class="c">"loja.catalogo.v1"</span>,
+  <span class="c">"fields"</span>: [
+    { <span class="c">"name"</span>: <span class="c">"isbn"</span>, <span class="c">"type"</span>: <span class="c">"string"</span> },
+    { <span class="c">"name"</span>: <span class="c">"titulo"</span>, <span class="c">"type"</span>: <span class="c">"string"</span> },
+<span class="hl">    { <span class="c">"name"</span>: <span class="c">"formato"</span>, <span class="c">"type"</span>: <span class="c">"string"</span>, <span class="c">"default"</span>: <span class="c">"FISICO"</span> }</span>
+  ]
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">pacotes · um módulo por contexto</span>
+<pre>loja.catalogo        <span class="c">// Livro, LivroPublicado (API do módulo)</span>
+loja.catalogo.internal
+loja.estoque         <span class="c">// ItemDeEstoque, reage a LivroPublicado</span>
+loja.entrega         <span class="c">// Volume</span>
+loja.integracao      <span class="c">// camada anticorrupção do fornecedor</span>
+
+<span class="k">@Test void</span> fronteiras() {
+<span class="hl">  ApplicationModules.of(Loja.<span class="k">class</span>).verify();</span>
+}</pre>
+      <p class="hint">O campo novo <code>formato</code> tem default, e o registro aceita a mudança sem quebrar o estoque. A verificação dos módulos falha se a entrega importar <code>loja.catalogo.internal</code>, que é o "Produto que serve a todos" voltando.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Um dono por contexto</h3><p>Cada contexto tem uma equipe dona, registrada junto do código. Um contexto com três donos é um modelo único disfarçado.</p></div>
+    <div class="note"><h3>Contrato entre contextos verificado no CI</h3><p>Compatibilidade de esquema ou testes de contrato rodam antes do deploy de quem publica. O consumidor não descobre a quebra em produção.</p></div>
+    <div class="note"><h3>Leitores tolerantes</h3><p>Consumidores ignoram campos que não conhecem e têm default para os que faltam. É o que deixa cada contexto evoluir no seu ritmo.</p></div>
+    <div class="note"><h3>Banco por contexto, ou pelo menos esquema</h3><p>Com banco compartilhado, proíba consultas a tabelas de outro contexto (usuários de banco separados por contexto). O atalho por SQL é a forma mais comum de reconstruir o modelo único.</p></div>
+    <div class="note"><h3>Revise o mapa a cada trimestre</h3><p>Compare o mapa declarado com as integrações reais (chamadas, tópicos consumidos). Relações não declaradas são onde a próxima quebra vai aparecer.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que é um bounded context?</summary><p>A fronteira dentro da qual um modelo e uma linguagem são consistentes. Dentro dela, cada termo tem um só significado. Entre contextos, o mesmo termo pode significar coisas diferentes.</p></details><details><summary>Contexto é a mesma coisa que microsserviço?</summary><p>Não. Contexto é uma fronteira de modelo e de linguagem. Serviço é uma fronteira de implantação. Um contexto pode ser um módulo de um monolito ou vários serviços.</p></details><details><summary>Para que serve a camada anticorrupção?</summary><p>Para impedir que o modelo de um sistema externo ou legado contamine o seu. Ela traduz na entrada e falha cedo quando encontra algo que não entende.</p></details><details><summary>O que é a linguagem publicada?</summary><p>O contrato compartilhado entre contextos. Quanto menor e mais estável, mais independência cada contexto mantém. Aqui, <code>LivroPublicado</code> tem três campos.</p></details><details><summary>Como saber onde traçar a fronteira?</summary><p>Pela linguagem: onde o mesmo termo muda de significado, ou onde equipes diferentes tomam decisões diferentes sobre o mesmo conceito. Conversas com o negócio ajudam mais do que o diagrama de classes.</p></details><details><summary>Duplicar o modelo não viola o DRY?</summary><p>DRY trata de conhecimento duplicado. Aqui o conhecimento é diferente em cada contexto, só os nomes se parecem. Um modelo único acopla coisas que mudam por razões diferentes.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é um bounded context?</summary><p>A fronteira dentro da qual um modelo e uma linguagem são consistentes. Dentro dela, cada termo tem um só significado. Entre contextos, o mesmo termo pode significar coisas diferentes.</p></details>
+    <details><summary>Contexto é a mesma coisa que microsserviço?</summary><p>Não. Contexto é uma fronteira de modelo e de linguagem. Serviço é uma fronteira de implantação. Um contexto pode ser um módulo de um monolito ou vários serviços.</p></details>
+    <details><summary>Para que serve a camada anticorrupção?</summary><p>Para impedir que o modelo de um sistema externo ou legado contamine o seu. Ela traduz na entrada e falha cedo quando encontra algo que não entende.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que é a linguagem publicada?</summary><p>O contrato compartilhado entre contextos. Quanto menor e mais estável, mais independência cada contexto mantém. Aqui, <code>LivroPublicado</code> tem três campos.</p></details>
+    <details><summary>Como saber onde traçar a fronteira?</summary><p>Pela linguagem: onde o mesmo termo muda de significado, ou onde equipes diferentes tomam decisões diferentes sobre o mesmo conceito. Conversas com o negócio ajudam mais do que o diagrama de classes.</p></details>
+    <details><summary>Duplicar o modelo não viola o DRY?</summary><p>DRY trata de conhecimento duplicado. Aqui o conhecimento é diferente em cada contexto, só os nomes se parecem. Um modelo único acopla coisas que mudam por razões diferentes.</p></details>
+    <details><summary>Quais relações entre contextos existem, e por que elas importam?</summary>
+      <p>Entre as principais: cliente-fornecedor (o fornecedor considera as necessidades do cliente), conformista (o consumidor aceita o modelo do outro como está), camada anticorrupção (o consumidor traduz para se proteger), serviço de host aberto com linguagem publicada (o fornecedor oferece um contrato estável para muitos) e caminhos separados (sem integração).</p>
+      <p>Elas importam porque refletem quem tem poder de mudar o quê: um contexto conformista a um sistema que muda muito vai sofrer a cada mudança, e isso é uma decisão organizacional, não só técnica.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O catálogo renomeou um campo do evento de livro publicado, e o estoque parou de registrar livros novos. O que faltou?</summary>
+      <p>O evento era tratado como detalhe interno do catálogo, não como linguagem publicada. Faltou verificação de compatibilidade antes do deploy e um leitor tolerante no estoque.</p>
+      <p class="fu"><b>Follow-up:</b> "Como renomear corretamente?" Acrescentar o campo novo, publicar os dois por um período, migrar os consumidores e só então remover o antigo, ou criar uma versão nova do evento.</p>
+      <p class="pit"><b>Erro comum:</b> coordenar um deploy simultâneo dos dois contextos.</p></details>
+    <details><summary>As classes dos três contextos são quase idênticas e a tradução virou cópia campo a campo. O que isso indica?</summary>
+      <p>Que a fronteira provavelmente está no lugar errado ou que é um contexto só: os modelos não divergem porque a linguagem não diverge.</p>
+      <p class="fu"><b>Follow-up:</b> "Juntar não volta ao problema do início?" Só se a linguagem realmente divergir; se não diverge, um modelo é o certo, e a separação era custo sem ganho.</p>
+      <p class="pit"><b>Erro comum:</b> criar uma biblioteca compartilhada de modelo para "evitar a cópia".</p></details>
+    <details><summary>A entrega lê a tabela de livros do catálogo direto no banco "porque é mais rápido". Qual o problema?</summary>
+      <p>O esquema interno do catálogo virou um contrato não declarado. Qualquer mudança no catálogo quebra a entrega sem aviso, e o catálogo deixa de poder evoluir o próprio modelo.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o problema for desempenho?" A entrega mantém a sua própria cópia, alimentada por eventos ou por uma visão publicada pelo catálogo.</p>
+      <p class="pit"><b>Erro comum:</b> criar uma view no banco e chamá-la de contrato sem dono.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=3
 ./mvnw -q compile exec:java -Dexec.args=bounded-contexts</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/contexts/ContextsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=03</code>.</p>
   <p class="hint">Cenários: modelo único, contextos separados, mudança local e camada anticorrupção. Saída real da demo:</p>
   <pre class="where">=========================================================
 1. Modelo único: o estoque zera e o livro some da vitrine

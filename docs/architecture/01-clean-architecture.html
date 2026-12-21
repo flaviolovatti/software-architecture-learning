@@ -285,17 +285,140 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Ports &amp; Adapters (Hexagonal)</td><td>Mesma ideia central, com outro desenho: dentro e fora, em vez de anéis. A Clean Architecture acrescenta a divisão entre entidades e casos de uso. O exemplo 26 do <code>design-pattern-learning</code> mostra o padrão em pequeno.</td></tr><tr><td>Onion Architecture</td><td>Quase a mesma coisa, com o domínio no centro e a mesma regra de dependência.</td></tr><tr><td>Arquitetura em camadas clássica</td><td>Cada camada depende da de baixo, e a regra de negócio acaba dependendo do banco. A Clean Architecture inverte essa seta.</td></tr><tr><td>Fitness functions (exemplo 06)</td><td>Transformam a regra de dependência num teste que roda a cada commit, que é o que a classe <code>RegraDeDependencia</code> faz em pequeno.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Ninguém precisa do diagrama de anéis para aplicar a ideia. O que o mercado faz é impor a regra de dependência com o build (módulos que não enxergam o framework) e com testes de arquitetura, e manter o domínio em classes simples que o contêiner só monta. O exemplo 26 do design-pattern-learning mostra a mesma regra do ponto de vista de portas e adaptadores; aqui o foco é na separação entre entidades e casos de uso, e em como mantê-la ao longo dos anos.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Gradle · Maven · módulos por anel</span><h3>A seta de dependência no build</h3>
+      <p><b>Problema:</b> pacotes não impedem que o caso de uso importe o repositório JPA "só desta vez".</p>
+      <p><b>Escolha:</b> um módulo <code>domain</code> sem dependências de framework, um <code>application</code> que depende só dele, e os adaptadores por fora. Com o plugin <code>java-library</code> do Gradle, <code>implementation</code> não vaza dependências para quem consome o módulo.</p>
+      <p><b>Por quê:</b> a importação proibida nem compila, que é a garantia mais forte possível.</p>
+      <p><b>Trade-off:</b> mais configuração de build, e uma mudança que atravessa os anéis vira alteração em três módulos.</p></div>
+    <div class="case"><span class="who">ArchUnit · onionArchitecture()</span><h3>A regra como teste pronto</h3>
+      <p><b>Problema:</b> serviços pequenos, num módulo só, em que dividir em módulos de build seria exagero.</p>
+      <p><b>Escolha:</b> a regra pronta de arquitetura em cebola do ArchUnit, com os pacotes de domínio, aplicação e adaptadores declarados.</p>
+      <p><b>Por quê:</b> é a classe <code>RegraDeDependencia</code> do exemplo, rodando a cada build (e o exemplo 06, de fitness functions).</p>
+      <p><b>Trade-off:</b> a regra só vale para o que foi declarado; um pacote novo fora da declaração passa despercebido.</p></div>
+    <div class="case"><span class="who">Android · guia oficial de arquitetura</span><h3>Casos de uso como classes, fora da tela</h3>
+      <p><b>Problema:</b> regras de negócio dentro de telas e ViewModels, impossíveis de testar sem o emulador.</p>
+      <p><b>Escolha:</b> o guia recomenda uma camada de dados, uma camada de interface e uma camada de domínio opcional com casos de uso, cada um com uma operação.</p>
+      <p><b>Por quê:</b> a mesma regra roda atrás de telas diferentes, e o teste dela é um teste de unidade.</p>
+      <p><b>Trade-off:</b> o próprio guia chama a camada de domínio de opcional: em apps simples, ela só repassa chamadas.</p></div>
+    <div class="case"><span class="who">Spring · domínio sem anotações</span><h3>O contêiner monta, não invade</h3>
+      <p><b>Problema:</b> entidades com <code>@Entity</code>, <code>@JsonProperty</code> e <code>@Valid</code> ao mesmo tempo, presas a três frameworks.</p>
+      <p><b>Escolha:</b> casos de uso e entidades sem anotação; uma classe <code>@Configuration</code> cria os objetos, e os adaptadores têm os seus próprios modelos (JPA, JSON).</p>
+      <p><b>Por quê:</b> trocar o banco ou o formato da API não toca a regra.</p>
+      <p><b>Trade-off:</b> código de tradução entre o modelo do domínio e o de cada adaptador, que precisa de teste.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se a regra de dependência é imposta ou só desejada. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Gradle</td><td class="param"><code>implementation</code> × <code>api</code> (plugin <code>java-library</code>)</td><td>se a dependência é visível para quem usa o módulo</td><td>—</td><td>declarar tudo como <code>api</code> e o Spring chegar ao domínio por transitividade</td></tr>
+      <tr><td>Maven</td><td class="param"><code>maven-enforcer-plugin</code> · <code>bannedDependencies</code></td><td>falha o build se o módulo de domínio depender de algo proibido</td><td>—</td><td>banir <code>spring-*</code> e esquecer <code>jakarta.persistence</code></td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>Architectures.onionArchitecture()</code></td><td>regra de dependência entre domínio, aplicação e adaptadores</td><td>—</td><td>pacotes do domínio declarados de forma incompleta</td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>layeredArchitecture().consideringOnlyDependenciesInLayers()</code></td><td>ignora dependências para fora das camadas</td><td>considera todas</td><td>usar para "passar" e deixar o domínio depender de bibliotecas externas</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@ComponentScan(basePackages)</code></td><td>quais pacotes viram beans automaticamente</td><td>o pacote da aplicação e abaixo</td><td>pôr <code>@Service</code> no caso de uso "só para injetar" e acoplar o anel ao Spring</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@Configuration</code> + <code>@Bean</code> para casos de uso</td><td>monta objetos sem anotação neles</td><td>—</td><td>a configuração crescer sem divisão; uma por módulo ou por contexto</td></tr>
+      <tr><td>JPA</td><td class="param">entidade JPA separada da entidade de domínio</td><td>o banco muda sem tocar a regra</td><td>—</td><td>mapear a entidade de domínio direto e aceitar construtor vazio e setters nela</td></tr>
+      <tr><td>Bean Validation</td><td class="param"><code>@Valid</code> no DTO do adaptador</td><td>valida formato na borda</td><td>—</td><td>validar regras de negócio com anotações, longe da entidade</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="mod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="mod-h">Os anéis como módulos e a regra como teste, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">settings.gradle e build.gradle · a seta no build</span>
+<pre>include <span class="c">'reservas-domain'</span>, <span class="c">'reservas-application'</span>,
+        <span class="c">'reservas-adapters'</span>, <span class="c">'reservas-app'</span>
+
+<span class="c">// reservas-domain/build.gradle: nenhuma dependência de framework</span>
+plugins { id <span class="c">'java-library'</span> }
+
+<span class="c">// reservas-application/build.gradle</span>
+<span class="hl">dependencies { api project(<span class="c">':reservas-domain'</span>) }</span>
+
+<span class="c">// reservas-adapters/build.gradle</span>
+dependencies {
+  implementation project(<span class="c">':reservas-application'</span>)
+<span class="hl">  implementation <span class="c">'org.springframework.boot:spring-boot-starter-web'</span></span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">CleanRulesTest.java · para quem tem um módulo só</span>
+<pre><span class="k">@ArchTest</span>
+<span class="k">static final</span> ArchRule cebola = Architectures.onionArchitecture()
+<span class="hl">    .domainModels(<span class="c">"..domain.."</span>)</span>
+    .applicationServices(<span class="c">"..usecase.."</span>)
+    .adapter(<span class="c">"web"</span>, <span class="c">"..adapters.http.."</span>)
+    .adapter(<span class="c">"persistencia"</span>, <span class="c">"..adapters.db.."</span>)
+    .adapter(<span class="c">"email"</span>, <span class="c">"..adapters.email.."</span>);</pre>
+      <p class="hint">Com módulos, o caso de uso não tem o Spring no classpath; com ArchUnit, a importação compila mas o build falha. Os dois são o <code>ReservarSalaApressado</code> do exemplo sendo barrado antes do merge.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>A regra roda em todo build</h3><p>Teste de arquitetura ou módulo de build, nunca só um diagrama na wiki. Uma violação que entra hoje vira o padrão copiado amanhã.</p></div>
+    <div class="note"><h3>Testes de regra sem infraestrutura</h3><p>Meça quanto tempo leva a suíte dos casos de uso. Se precisa de banco ou de contêiner, alguma dependência apontou para fora.</p></div>
+    <div class="note"><h3>Erros traduzidos na borda</h3><p>O caso de uso devolve "sala ocupada"; o adaptador HTTP decide que é 409. Exceções do banco não chegam ao domínio, e regras não conhecem códigos HTTP.</p></div>
+    <div class="note"><h3>Transação no anel de fora</h3><p>Sem anotação no caso de uso, a transação é aberta pelo adaptador de entrada ou por um decorador montado na configuração. Documente onde, uma vez.</p></div>
+    <div class="note"><h3>Revise o custo de tradução</h3><p>Se a maioria das mudanças é "acrescentar um campo em quatro classes", a separação está cara demais para o tamanho do problema. Reavalie quais anéis o serviço realmente precisa.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>Qual é a regra de dependência?</summary><p>Dependências de código-fonte só apontam para dentro. O domínio não importa nada do caso de uso, o caso de uso não importa nada dos adaptadores, e ninguém de dentro conhece frameworks.</p></details><details><summary>Se o caso de uso não conhece o banco, como ele salva?</summary><p>Por uma porta (interface) que ele mesmo define. O adaptador de banco implementa essa interface, e a ligação é feita na hora de montar os objetos. É a inversão de dependência aplicada em escala.</p></details><details><summary>Onde fica a validação do formato do pedido e onde ficam as regras?</summary><p>O formato (campo obrigatório, tipo da data) fica no adaptador de entrada, porque depende do protocolo. As regras do negócio (duração, horário comercial, conflito) ficam no domínio e no caso de uso.</p></details><details><summary>Qual a diferença entre entidade e caso de uso?</summary><p>A entidade tem regras que valem para qualquer sistema da empresa. O caso de uso tem regras específicas da aplicação e orquestra entidades e portas.</p></details><details><summary>Como garantir que a regra não é quebrada com o tempo?</summary><p>Com um teste automático de arquitetura, como o <code>RegraDeDependencia</code> desta demo, ArchUnit ou módulos Java. Revisão de código sozinha não segura isso.</p></details><details><summary>Não é muita classe para pouca coisa?</summary><p>Às vezes é. O padrão se paga quando há regra relevante, mais de um ponto de entrada ou necessidade de testes rápidos. Em projeto pequeno, uma versão com duas camadas pode ser a escolha certa.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Qual é a regra de dependência?</summary><p>Dependências de código-fonte só apontam para dentro. O domínio não importa nada do caso de uso, o caso de uso não importa nada dos adaptadores, e ninguém de dentro conhece frameworks.</p></details>
+    <details><summary>Se o caso de uso não conhece o banco, como ele salva?</summary><p>Por uma porta (interface) que ele mesmo define. O adaptador de banco implementa essa interface, e a ligação é feita na hora de montar os objetos. É a inversão de dependência aplicada em escala.</p></details>
+    <details><summary>Qual a diferença entre entidade e caso de uso?</summary><p>A entidade tem regras que valem para qualquer sistema da empresa. O caso de uso tem regras específicas da aplicação e orquestra entidades e portas.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Onde fica a validação do formato do pedido e onde ficam as regras?</summary><p>O formato (campo obrigatório, tipo da data) fica no adaptador de entrada, porque depende do protocolo. As regras do negócio (duração, horário comercial, conflito) ficam no domínio e no caso de uso.</p></details>
+    <details><summary>Como garantir que a regra não é quebrada com o tempo?</summary><p>Com um teste automático de arquitetura, como o <code>RegraDeDependencia</code> desta demo, ArchUnit ou módulos Java. Revisão de código sozinha não segura isso.</p></details>
+    <details><summary>Não é muita classe para pouca coisa?</summary><p>Às vezes é. O padrão se paga quando há regra relevante, mais de um ponto de entrada ou necessidade de testes rápidos. Em projeto pequeno, uma versão com duas camadas pode ser a escolha certa.</p></details>
+    <details><summary>Qual a diferença entre Clean Architecture e arquitetura hexagonal na prática?</summary>
+      <p>A regra de dependência é a mesma: tudo aponta para dentro. A Clean Architecture dá nome a mais anéis, separando entidades (regras que valem para a empresa toda) de casos de uso (regras desta aplicação), e define como os dados atravessam as fronteiras.</p>
+      <p>Na prática, muitos times usam o vocabulário hexagonal (portas e adaptadores) com a separação de entidades e casos de uso da Clean, sem os quatro anéis completos.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um ano depois, o caso de uso <code>ReservarSala</code> importa um repositório do Spring Data. Como isso passou, e como você impediria?</summary>
+      <p>A regra dependia de revisão humana, e o atalho compilava. Com o tempo, um atalho vira o padrão copiado.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual a garantia mais forte?" Módulo de build sem o Spring no classpath; a mais barata é um teste ArchUnit, que falha o build.</p>
+      <p class="pit"><b>Erro comum:</b> uma regra de lint configurada como aviso.</p></details>
+    <details><summary>Acrescentar um campo à reserva exige mudar seis classes. O time quer abandonar a arquitetura. O que você diria?</summary>
+      <p>Que o custo é real e precisa ser comparado com o ganho: quantas portas de entrada a regra tem, quantas vezes o armazenamento mudou, quanto tempo os testes de regra levam.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o ganho for pequeno?" Simplifique: mapeamento gerado (MapStruct), menos anéis, ou CRUD direto nas partes sem regra, mantendo a separação só onde há regra.</p>
+      <p class="pit"><b>Erro comum:</b> manter a cerimônia em tudo, ou removê-la de tudo.</p></details>
+    <details><summary>A mesma reserva precisa ser feita pela web, por uma fila e por um job noturno. Onde fica cada coisa?</summary>
+      <p>A regra fica na entidade e no caso de uso <code>ReservarSala</code>, uma vez. Cada entrada é um adaptador que traduz a sua mensagem num comando e chama o caso de uso; cada um decide a sua resposta (HTTP, ack da fila, log do job).</p>
+      <p class="fu"><b>Follow-up:</b> "E a validação do formato?" Fica em cada adaptador, porque cada formato é diferente; a regra de negócio, no caso de uso.</p>
+      <p class="pit"><b>Erro comum:</b> o job chamar o controller HTTP para reaproveitar a validação.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=1
 ./mvnw -q compile exec:java -Dexec.args=clean-architecture</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/clean/CleanArchitectureDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=01</code>.</p>
   <p class="hint">Os quatro cenários rodam sem instalar nada além do JDK 21. Saída real da demo:</p>
   <pre class="where">==================================================================
 1. Mesmo pedido, mesma resposta: o que muda é onde cada coisa mora

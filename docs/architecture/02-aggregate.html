@@ -209,17 +209,160 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Repository (exemplo 24 do design-pattern-learning)</td><td>O repositório de um agregado carrega e grava o conjunto inteiro, e é onde a versão é conferida.</td></tr><tr><td>Locking otimista e pessimista</td><td>A versão desta demo é locking otimista: ninguém espera, e quem chega atrasado relê. O pessimista trava a linha e serve quando o conflito é frequente.</td></tr><tr><td>Event Sourcing (system-design-learning)</td><td>Guarda os fatos como fonte da verdade em vez do estado atual. Aqui os fatos são só um aviso para quem quiser reagir.</td></tr><tr><td>Saga (system-design-learning)</td><td>É o caminho quando a regra atravessa agregados ou serviços e uma transação só não basta.</td></tr><tr><td>Bounded context (exemplo 03)</td><td>Define em que parte do sistema este modelo e esta linguagem valem.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A ideia é a mesma em todo lugar: uma unidade de consistência, gravada inteira, com uma versão que detecta quem chegou atrasado. O que muda é onde a versão mora (coluna, atributo, stream de eventos) e como os fatos saem depois da gravação.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Vaughn Vernon · Effective Aggregate Design (2011)</span><h3>As quatro regras que todo mundo cita</h3>
+      <p><b>Problema:</b> equipes que liam o livro de Evans e criavam agregados enormes, um por tela, que travavam a cada gravação.</p>
+      <p><b>Escolha:</b> modelar só invariantes verdadeiras dentro da fronteira, manter agregados pequenos, referenciar outros agregados por id e usar consistência eventual fora da fronteira.</p>
+      <p><b>Por quê:</b> cada regra a mais dentro do agregado é mais uma razão para duas transações conflitarem, como Ana e Bruno no cenário 1.</p>
+      <p><b>Trade-off:</b> com agregados pequenos, regras entre eles deixam de ser imediatas. "Saldo do cliente e estoque do evento" vira processo com compensação, não um <code>if</code>.</p></div>
+    <div class="case"><span class="who">JPA e Hibernate · @Version</span><h3>A versão da demo, numa anotação</h3>
+      <p><b>Problema:</b> o mesmo "lost update" do cenário 1, em qualquer aplicação com banco relacional.</p>
+      <p><b>Escolha:</b> um campo <code>@Version</code> na raiz. O Hibernate escreve <code>UPDATE ... WHERE id = ? AND version = ?</code> e, se nenhuma linha muda, lança <code>OptimisticLockException</code> (no Spring, <code>ObjectOptimisticLockingFailureException</code>).</p>
+      <p><b>Por quê:</b> é o <code>salvar</code> do <code>RepositorioDeEventos</code>, feito pelo banco e sem trava durante a leitura.</p>
+      <p><b>Trade-off:</b> a versão protege a linha da raiz. Mudar um filho mapeado como entidade própria (<code>mappedBy</code>) não incrementa a versão da raiz, e <code>UPDATE</code>s em lote em JPQL passam por cima dela.</p></div>
+    <div class="case"><span class="who">Spring Data · AbstractAggregateRoot</span><h3>Eventos de domínio publicados no save()</h3>
+      <p><b>Problema:</b> publicar <code>IngressosVendidos</code> sem que o agregado conheça e-mail, relatório ou fila.</p>
+      <p><b>Escolha:</b> o agregado chama <code>registerEvent(...)</code>; o repositório publica os eventos quando <code>save()</code> é chamado, e o listener com <code>@TransactionalEventListener</code> roda depois do commit.</p>
+      <p><b>Por quê:</b> é o <code>retirarEventos()</code> da demo, com a garantia de não anunciar uma venda que deu conflito.</p>
+      <p><b>Trade-off:</b> os eventos ficam em memória. Se o processo cair entre o commit e o listener, o evento se perde; quando não pode se perder, use outbox (exemplo 42 do design-pattern-learning).</p></div>
+    <div class="case"><span class="who">Axon e EventStoreDB · event sourcing</span><h3>A versão é a posição no stream</h3>
+      <p><b>Problema:</b> guardar o histórico completo de cada agregado e ainda detectar escritas concorrentes.</p>
+      <p><b>Escolha:</b> o agregado é reconstruído a partir dos seus eventos, e o append declara a revisão esperada do stream. Se outro comando gravou antes, o append falha.</p>
+      <p><b>Por quê:</b> o conflito é detectado do mesmo jeito da demo, e o histórico vira fonte da verdade em vez de um aviso.</p>
+      <p><b>Trade-off:</b> streams longos pedem snapshots, e eventos antigos precisam ser lidos para sempre, o que obriga a versionar o esquema (exemplo 81 do system-design-learning).</p></div>
+    <div class="case"><span class="who">Amazon DynamoDB · escrita condicional</span><h3>Agregado como um item, versão como atributo</h3>
+      <p><b>Problema:</b> um banco sem transações longas nem <code>SELECT ... FOR UPDATE</code>, com muito tráfego no mesmo item.</p>
+      <p><b>Escolha:</b> o agregado inteiro num item (ou em itens com a mesma chave de partição), e um <code>ConditionExpression</code> sobre o atributo de versão. O Enhanced Client faz isso com <code>@DynamoDbVersionAttribute</code>.</p>
+      <p><b>Por quê:</b> a fronteira do agregado coincide com a unidade atômica do banco, então não é preciso transação entre itens.</p>
+      <p><b>Trade-off:</b> um agregado muito disputado vira partição quente. O limite de vazão por partição aparece antes do limite de conflitos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que a demo mostra: quem detecta o conflito, quando os fatos são publicados e o que acontece no retry. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>JPA / Hibernate</td><td class="param"><code>@Version</code> (<code>int</code>, <code>long</code> ou timestamp)</td><td>o <code>UPDATE</code> confere e incrementa a versão; zero linhas afetadas vira <code>OptimisticLockException</code></td><td>sem versão: o último a gravar vence</td><td>mudar só um filho mapeado com <code>mappedBy</code> não incrementa a versão da raiz; duas compras alterando filhos diferentes passam sem conflito</td></tr>
+      <tr><td>JPA</td><td class="param"><code>LockModeType.OPTIMISTIC_FORCE_INCREMENT</code></td><td>incrementa a versão da raiz mesmo que só os filhos tenham mudado</td><td>—</td><td>esquecer de usar no caminho que mexe só nos filhos, que é exatamente onde a invariante quebra</td></tr>
+      <tr><td>JPA</td><td class="param"><code>LockModeType.PESSIMISTIC_WRITE</code> · hint <code>jakarta.persistence.lock.timeout</code></td><td><code>SELECT ... FOR UPDATE</code>: o segundo comprador espera em vez de conflitar</td><td>timeout do banco</td><td>segurar a trava enquanto chama um gateway de pagamento; a fila de espera vira a falha</td></tr>
+      <tr><td>Spring Retry</td><td class="param"><code>@Retryable(retryFor = ObjectOptimisticLockingFailureException.class, maxAttempts = 3)</code></td><td>reexecuta o comando quando a versão conflita</td><td>3 tentativas</td><td>o retry precisa ficar <em>fora</em> da transação: dentro dela, a nova tentativa reusa a entidade velha e conflita de novo</td></tr>
+      <tr><td>Spring Data</td><td class="param"><code>AbstractAggregateRoot.registerEvent</code> · <code>@DomainEvents</code></td><td>eventos registrados na raiz são publicados quando o repositório grava</td><td>—</td><td>só publica em <code>save()</code>/<code>saveAll()</code>; uma alteração gravada pelo dirty checking, sem chamar <code>save()</code>, não publica nada</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@TransactionalEventListener(phase = ...)</code></td><td>quando o listener roda em relação ao commit</td><td><code>AFTER_COMMIT</code></td><td>o listener que grava no banco em <code>AFTER_COMMIT</code> não tem transação ativa; use <code>@Transactional(propagation = REQUIRES_NEW)</code> nele</td></tr>
+      <tr><td>Spring Boot</td><td class="param"><code>spring.jpa.open-in-view</code></td><td>mantém a sessão aberta até a resposta HTTP, permitindo lazy loading no controller</td><td><code>true</code> (com aviso no log)</td><td>o controller navega de um agregado para outro pela associação e lê fora da fronteira; desligue e carregue o que a tela precisa</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>default_transaction_isolation</code></td><td>nível de isolamento das transações</td><td><code>read committed</code></td><td>em <code>read committed</code>, ler, calcular e gravar sem versão é o cenário 1; em <code>repeatable read</code>, o mesmo cruzamento gera erro de serialização, que também precisa de retry</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>@DynamoDbVersionAttribute</code> · <code>ConditionExpression</code></td><td>grava só se a versão do item for a lida</td><td>—</td><td>tratar <code>ConditionalCheckFailedException</code> como erro 500 em vez de conflito que relê e reaplica a regra</td></tr>
+      <tr><td>EventStoreDB / Axon</td><td class="param">revisão esperada no append do stream</td><td>o append falha se outro comando gravou eventos antes</td><td>depende do cliente</td><td>usar "qualquer revisão" para "simplificar" e desligar, sem perceber, a detecção de conflito</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="jpa-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="jpa-h">O agregado com JPA e Spring, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Evento.java · raiz com versão e eventos</span>
+<pre><span class="k">@Entity</span>
+<span class="k">class</span> Evento <span class="k">extends</span> AbstractAggregateRoot&lt;Evento&gt; {
+  <span class="k">@Id</span> String id;
+  <span class="k">int</span> capacidade;
+  <span class="k">int</span> vendidos;
+<span class="hl">  <span class="k">@Version</span> <span class="k">int</span> versao;</span>
+
+  <span class="c">// sem setVendidos: só o método de negócio muda o estado</span>
+  <span class="k">void</span> comprar(String comprador, Quantidade q) {
+    <span class="k">if</span> (vendidos + q.valor() &gt; capacidade)
+      <span class="k">throw new</span> RegraViolada(<span class="c">"só restam "</span> + (capacidade - vendidos));
+    vendidos += q.valor();
+<span class="hl">    registerEvent(<span class="k">new</span> IngressosVendidos(id, comprador, q.valor()));</span>
+    <span class="k">if</span> (vendidos == capacidade) registerEvent(<span class="k">new</span> EventoEsgotado(id));
+  }
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ServicoDeVenda.java · retry fora da transação</span>
+<pre><span class="k">@Service</span>
+<span class="k">class</span> ServicoDeVenda {
+  <span class="k">private final</span> EventoRepository repositorio;   <span class="c">// JpaRepository&lt;Evento, String&gt;</span>
+  <span class="k">private final</span> TransactionTemplate transacao;
+
+<span class="hl">  <span class="k">@Retryable</span>(retryFor = ObjectOptimisticLockingFailureException.<span class="k">class</span>,</span>
+<span class="hl">             maxAttempts = 3, backoff = <span class="k">@Backoff</span>(delay = 10, maxDelay = 50))</span>
+  <span class="k">public void</span> comprar(String eventoId, String comprador, <span class="k">int</span> qtd) {
+    transacao.executeWithoutResult(s -&gt; {
+      Evento e = repositorio.findById(eventoId).orElseThrow();
+      e.comprar(comprador, <span class="k">new</span> Quantidade(qtd));
+      repositorio.save(e);   <span class="c">// confere a versão e publica os eventos</span>
+    });
+  }
+}</pre>
+      <p class="hint">Cada tentativa abre uma transação nova e relê o evento, como a Ana no cenário 2. O listener do e-mail usa <code>@TransactionalEventListener</code> e só roda se o commit passar.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça a taxa de conflitos</h3><p>Conte as exceções de versão por tipo de agregado. Conflito raro é o lock otimista funcionando; conflito frequente diz que o agregado é grande demais ou que muita gente disputa o mesmo, e retry não resolve isso.</p></div>
+    <div class="note"><h3>Retry limitado, com jitter, do comando inteiro</h3><p>A nova tentativa precisa reler e reaplicar a regra, não regravar o objeto antigo com a versão nova. Poucas tentativas e espera aleatória, ou os mesmos compradores conflitam de novo no mesmo milissegundo.</p></div>
+    <div class="note"><h3>Agregado quente pede outro desenho</h3><p>Num show com 50 mil pessoas no mesmo segundo, um único <code>Evento</code> com versão vira fila. Divida o estoque (por setor, por lote de ingressos) ou serialize os comandos por agregado numa fila, como no exemplo 42 do system-design-learning.</p></div>
+    <div class="note"><h3>Fatos saem depois do commit</h3><p>E-mail, relatório e integração reagem a eventos publicados só depois da gravação. Se o evento não pode se perder numa queda, grave-o na mesma transação (outbox) em vez de confiar na memória.</p></div>
+    <div class="note"><h3>Carregue o agregado inteiro, e só ele</h3><p>O repositório devolve a raiz com o que a regra precisa. Telas que precisam de dados de vários agregados usam uma consulta própria de leitura, não navegação pelas associações.</p></div>
+    <div class="note"><h3>A entidade não é o contrato da API</h3><p>Serializar o agregado direto na resposta expõe <code>versao</code> e campos internos e prende o modelo ao JSON. Use DTOs na fronteira (exemplo 31 do design-pattern-learning), e devolva a versão só quando o cliente precisar dela para editar.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que é um agregado?</summary><p>Um grupo de objetos tratado como unidade para mudanças de dados. Tem uma raiz, que é o único ponto de entrada, e uma fronteira de consistência: tudo que está dentro respeita as regras a cada gravação.</p></details><details><summary>Entidade ou objeto de valor?</summary><p>Entidade tem identidade e muda ao longo do tempo (o evento é o mesmo mesmo com vendidos diferentes). Objeto de valor é definido pelos seus valores, é imutável e substituível (uma quantidade de 2 é igual a qualquer outra quantidade de 2).</p></details><details><summary>Por que não existe setVendidos?</summary><p>Porque o setter permite pular a regra. Com um método de negócio (<code>comprar</code>), a regra é a única forma de mudar o estado, e o nome do método diz a intenção.</p></details><details><summary>Como lidar com dois comprando ao mesmo tempo?</summary><p>Com uma versão no agregado: quem grava com uma versão velha recebe um conflito e relê. O retry reaplica a regra no estado atual, em vez de sobrescrever.</p></details><details><summary>Para que servem eventos de domínio?</summary><p>Para contar o que aconteceu sem o agregado conhecer quem se interessa: e-mail, relatório, outro contexto. São publicados depois da gravação, para não anunciar algo que acabou não acontecendo.</p></details><details><summary>Posso gravar dois agregados na mesma transação?</summary><p>Dá para fazer, mas costuma ser sinal de que a fronteira está errada. A recomendação é uma transação por agregado e consistência eventual entre eles.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é um agregado?</summary><p>Um grupo de objetos tratado como unidade para mudanças de dados. Tem uma raiz, que é o único ponto de entrada, e uma fronteira de consistência: tudo que está dentro respeita as regras a cada gravação.</p></details>
+    <details><summary>Entidade ou objeto de valor?</summary><p>Entidade tem identidade e muda ao longo do tempo (o evento é o mesmo mesmo com vendidos diferentes). Objeto de valor é definido pelos seus valores, é imutável e substituível (uma quantidade de 2 é igual a qualquer outra quantidade de 2).</p></details>
+    <details><summary>Por que não existe setVendidos?</summary><p>Porque o setter permite pular a regra. Com um método de negócio (<code>comprar</code>), a regra é a única forma de mudar o estado, e o nome do método diz a intenção.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como lidar com dois comprando ao mesmo tempo?</summary><p>Com uma versão no agregado: quem grava com uma versão velha recebe um conflito e relê. O retry reaplica a regra no estado atual, em vez de sobrescrever.</p></details>
+    <details><summary>Para que servem eventos de domínio?</summary><p>Para contar o que aconteceu sem o agregado conhecer quem se interessa: e-mail, relatório, outro contexto. São publicados depois da gravação, para não anunciar algo que acabou não acontecendo.</p></details>
+    <details><summary>Posso gravar dois agregados na mesma transação?</summary><p>Dá para fazer, mas costuma ser sinal de que a fronteira está errada. A recomendação é uma transação por agregado e consistência eventual entre eles.</p></details>
+    <details><summary>Como você decide o tamanho de um agregado?</summary><p>Pela invariante, não pela tela nem pelo diagrama de tabelas. Fica junto só o que precisa estar certo <em>no mesmo instante</em> (capacidade e vendidos). O resto se refere por id e se ajusta depois. Se duas regras raramente mudam juntas mas vivem no mesmo agregado, elas vão conflitar à toa.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Show da virada: 50 mil pessoas tentando comprar no mesmo segundo, e 90% das gravações dão conflito. E agora?</summary>
+      <p>O agregado virou ponto de contenção. Opções: dividir o estoque em agregados menores (setores, lotes de 500 ingressos), serializar os comandos do evento numa fila com um consumidor por partição, ou reservar com prazo e confirmar depois.</p>
+      <p class="fu"><b>Follow-up:</b> "Dividir em lotes não deixa sobrar ingresso num lote enquanto outro esgotou?" Deixa, e é o preço. Um processo de rebalanceamento move a sobra, e a tela mostra "últimos ingressos" em vez de um número exato.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o número de retries, que só multiplica a carga no banco.</p></details>
+    <details><summary>O cliente recebeu o e-mail de confirmação, mas a compra dele deu conflito e não foi gravada. Como isso acontece?</summary>
+      <p>O e-mail foi disparado antes do commit: um <code>@EventListener</code> comum roda dentro da transação, no momento da publicação. Com <code>@TransactionalEventListener</code> (fase <code>AFTER_COMMIT</code>), ele só roda se a gravação passar.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o processo cair logo depois do commit?" O evento em memória se perde e o e-mail não sai. Se isso importa, a solução é outbox: o fato é gravado na mesma transação e enviado depois por outro processo.</p>
+      <p class="pit"><b>Erro comum:</b> chamar o serviço de e-mail dentro do método <code>comprar</code> do agregado.</p></details>
+    <details><summary>Temos <code>@Version</code> na raiz, mas dois atendentes alteraram itens diferentes do mesmo pedido e a soma passou do limite. Por quê?</summary>
+      <p>Os itens são entidades próprias, mapeadas com <code>mappedBy</code>; alterar um item gera <code>UPDATE</code> só na tabela de itens, e a versão da raiz não muda. As duas transações passam.</p>
+      <p class="fu"><b>Follow-up:</b> "Como corrigir?" Fazer toda mudança passar pela raiz e forçar o incremento da versão dela (<code>OPTIMISTIC_FORCE_INCREMENT</code>), ou guardar na raiz o valor que a invariante protege.</p>
+      <p class="pit"><b>Erro comum:</b> ter um <code>ItemRepository</code> público, que permite alterar o filho sem passar pela raiz.</p></details>
+    <details><summary>Colocamos <code>@Retryable</code> e o conflito continua aparecendo em todas as tentativas. O que está errado?</summary>
+      <p>Provavelmente o retry está dentro da mesma transação, ou a entidade foi carregada antes do método com retry. Cada tentativa grava o mesmo objeto, com a mesma versão velha, e conflita de novo.</p>
+      <p class="fu"><b>Follow-up:</b> "Onde fica a transação então?" Dentro do retry: cada tentativa abre uma transação, lê o agregado, aplica a regra e grava.</p>
+      <p class="pit"><b>Erro comum:</b> colocar <code>@Retryable</code> e <code>@Transactional</code> no mesmo método sem conferir a ordem dos proxies.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=2
 ./mvnw -q compile exec:java -Dexec.args=aggregate</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/aggregate/AggregateDemo.java</code> e clique em Run. No terminal, use um dos comandos acima.</p>
   <p class="hint">Cenários: modelo anêmico, agregado, invariantes e eventos. Saída real da demo:</p>
   <pre class="where">====================================================================
 1. Modelo anêmico: dois compradores, restam 2 ingressos, vendem-se 4

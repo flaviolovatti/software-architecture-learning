@@ -188,17 +188,134 @@
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>A regra de dependência é a fitness function estrutural mais comum. A <code>RegraDeDependencia</code> daquele exemplo é uma delas.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>O <code>VerificadorDeModulos</code> é uma fitness function que confere fronteiras e ciclos.</td></tr><tr><td>ArchUnit</td><td>Biblioteca Java que oferece uma linguagem para escrever regras estruturais sobre o bytecode. Aqui fazemos à mão para mostrar o mecanismo.</td></tr><tr><td>Testes de contrato (exemplo 08)</td><td>Cobrem a compatibilidade entre consumidor e fornecedor. A regra de API desta demo é a versão mais simples do mesmo cuidado.</td></tr><tr><td>SLOs (system-design-learning)</td><td>O orçamento de latência desta demo é um SLO conferido antes do merge, em vez de depois do deploy.</td></tr></tbody></table></div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O termo vem do livro <i>Building Evolutionary Architectures</i>, mas a prática é anterior: limites de desempenho no CI, verificação de compatibilidade de API e regras estruturais. A regra de dependência com ArchUnit está no exemplo 01; aqui ficam a catraca, o orçamento e o contrato, os outros tipos de regra da demo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Thoughtworks · Building Evolutionary Architectures</span><h3>Dar nome ao que já se fazia</h3>
+      <p><b>Problema:</b> decisões de arquitetura (camadas, latência, acoplamento) ficavam em documentos que ninguém relia.</p>
+      <p><b>Escolha:</b> tratar cada característica importante como uma função objetiva medida de forma automática, atômica ou holística, a cada commit ou de tempos em tempos.</p>
+      <p><b>Por quê:</b> a arquitetura pode mudar aos poucos sem perder o que importa, porque a esteira avisa quando algo se perde.</p>
+      <p><b>Trade-off:</b> exige escolher poucas características que importam; medir tudo vira ruído.</p></div>
+    <div class="case"><span class="who">ArchUnit · FreezingArchRule</span><h3>A catraca para código antigo</h3>
+      <p><b>Problema:</b> uma regra nova encontra 300 violações no código existente e ninguém consegue ligá-la.</p>
+      <p><b>Escolha:</b> congelar as violações atuais num arquivo; a regra falha só para violações novas, e as corrigidas saem do arquivo.</p>
+      <p><b>Por quê:</b> é a catraca da demo: o número de violações só desce.</p>
+      <p><b>Trade-off:</b> o arquivo congelado vai para o repositório e precisa de revisão; recongelar para "passar o build" desfaz a catraca.</p></div>
+    <div class="case"><span class="who">k6 e Gatling · limites de desempenho no CI</span><h3>O orçamento de latência que reprova o merge</h3>
+      <p><b>Problema:</b> a latência piora um pouco a cada versão e só se nota em produção.</p>
+      <p><b>Escolha:</b> um teste de carga curto no pipeline com limites (p95 abaixo de um valor, erros abaixo de 1%); o processo termina com erro se um limite falhar.</p>
+      <p><b>Por quê:</b> é o orçamento da demo conferido antes do deploy, ligado a um SLO (system-design-learning).</p>
+      <p><b>Trade-off:</b> ambientes de CI variam; limites apertados demais geram falhas aleatórias, e o time passa a ignorá-las.</p></div>
+    <div class="case"><span class="who">japicmp e Revapi · compatibilidade de API Java</span><h3>A regra de contrato para bibliotecas</h3>
+      <p><b>Problema:</b> uma versão menor remove um método público e quebra quem depende da biblioteca.</p>
+      <p><b>Escolha:</b> comparar a API da versão nova com a última publicada e reprovar o build em incompatibilidades binárias ou de código-fonte.</p>
+      <p><b>Por quê:</b> o versionamento semântico passa a ser verificado, não prometido.</p>
+      <p><b>Trade-off:</b> exige decidir o que é API pública; sem isso, qualquer classe interna vira contrato.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Estas configurações decidem se uma regra reprova o build ou só avisa, e como a catraca guarda o estado. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>ArchUnit</td><td class="param"><code>freeze.store.default.allowStoreCreation</code></td><td>permite criar o arquivo de violações congeladas</td><td><code>false</code></td><td>ligar no CI e congelar silenciosamente violações novas</td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>freeze.refreeze</code></td><td>regrava todas as violações atuais como aceitas</td><td><code>false</code></td><td>deixar ligado e transformar a catraca em fotografia</td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>freeze.store.default.path</code></td><td>onde fica o arquivo congelado</td><td><code>archunit_store</code></td><td>arquivo fora do controle de versão</td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>archRule.failOnEmptyShould</code></td><td>falha se a regra não encontrar classes para verificar</td><td><code>true</code></td><td>desligar e ter regras que passam porque o pacote foi renomeado</td></tr>
+      <tr><td>k6</td><td class="param"><code>thresholds</code></td><td>limites que definem o código de saída do teste</td><td>nenhum</td><td>rodar carga no CI sem limites e só gerar gráfico</td></tr>
+      <tr><td>k6</td><td class="param"><code>abortOnFail</code></td><td>interrompe o teste assim que o limite falha</td><td><code>false</code></td><td>abortar cedo demais, antes do aquecimento</td></tr>
+      <tr><td>japicmp</td><td class="param"><code>breakBuildOnBinaryIncompatibleModifications</code></td><td>reprova incompatibilidade binária</td><td><code>false</code></td><td>rodar o plugin só para gerar relatório</td></tr>
+      <tr><td>japicmp</td><td class="param"><code>excludes</code></td><td>pacotes fora da comparação</td><td>nenhum</td><td>excluir pacotes públicos para fazer passar</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ff-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="ff-h">Catraca estrutural e orçamento de latência, na prática</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ArquiteturaTest.java · só violações novas falham</span>
+<pre><span class="k">@ArchTest</span>
+<span class="k">static final</span> ArchRule semCicloEntreModulos =
+<span class="hl">  FreezingArchRule.freeze(</span>
+    slices().matching(<span class="c">"loja.(*).."</span>)
+      .should().beFreeOfCycles());
+<span class="c">// violações antigas: archunit_store/</span>
+<span class="c">// cada correção remove a linha do arquivo</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">orcamento.js · k6 no pipeline</span>
+<pre><span class="k">export const</span> options = {
+  vus: 20, duration: <span class="c">'1m'</span>,
+  thresholds: {
+<span class="hl">    http_req_duration: [<span class="c">'p(95)&lt;300'</span>],</span>
+    http_req_failed:   [<span class="c">'rate&lt;0.01'</span>],
+  },
+};
+<span class="c">// limite violado: k6 sai com erro e o job falha</span></pre>
+      <p class="hint">Os dois correspondem a regras da demo: a catraca de ciclos e o orçamento de latência. A mensagem da falha diz o que quebrou e onde.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Cada regra com motivo e dono</h3><p>A mensagem de falha aponta para a decisão de arquitetura (um ADR) e diz como corrigir. Uma regra sem dono é desligada no primeiro prazo apertado.</p></div>
+    <div class="note"><h3>Rápidas no commit, holísticas à noite</h3><p>Regras estruturais rodam em segundos e entram em todo pull request. Carga, análise de dependências vulneráveis e caos rodam agendados, com alerta para o time.</p></div>
+    <div class="note"><h3>Acompanhe a tendência</h3><p>Registre o número de violações congeladas e o p95 do teste de orçamento a cada execução. A curva mostra se a arquitetura melhora ou só não piora.</p></div>
+    <div class="note"><h3>Revise o arquivo congelado no pull request</h3><p>Mudanças em <code>archunit_store</code> que acrescentam linhas pedem aprovação de quem é dono da regra. É ali que a catraca é burlada.</p></div>
+    <div class="note"><h3>A mesma regra em produção</h3><p>O orçamento conferido no CI deve espelhar um SLO medido em produção. Se os dois divergem muito, o teste de carga não representa o tráfego real.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Entrevista</span>
-  <h2 id="iv-h">Perguntas que aparecem</h2>
-  <div><details><summary>O que é uma fitness function de arquitetura?</summary><p>Uma verificação automática de uma característica da arquitetura (estrutura, tamanho, contrato, desempenho) que devolve passou ou falhou. A ideia vem de algoritmos evolutivos, em que a função de aptidão mede o quanto uma solução serve.</p></details><details><summary>Qual a diferença para um teste unitário?</summary><p>O teste unitário confere comportamento de uma unidade. A fitness function confere uma propriedade do sistema inteiro, como "as dependências apontam para dentro" ou "o p95 está abaixo de 200 ms".</p></details><details><summary>O que é catraca (ratchet)?</summary><p>Uma regra que aceita o estado atual e só deixa melhorar. Se o legado tem 3 violações, 3 passam, 4 reprovam, e quando alguém corrige uma, o limite cai para 2.</p></details><details><summary>Que tipos de regra existem?</summary><p>Estruturais (camadas, ciclos), de tamanho e complexidade, de contrato (compatibilidade da API), de execução (latência, uso de memória), de segurança (dependências proibidas) e de operação (cobertura de testes, tempo de build).</p></details><details><summary>Quando rodar cada uma?</summary><p>As rápidas e determinísticas, a cada commit. As de execução, que precisam de carga, em uma etapa própria da esteira ou em ambientes de teste. As que dependem de produção viram alertas.</p></details><details><summary>Como começar sem parar o time?</summary><p>Escolhendo uma regra que já foi quebrada e doeu, escrevendo-a com catraca no estado atual, e acrescentando uma nova a cada vez que uma decisão de arquitetura for violada.</p></details></div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é uma fitness function de arquitetura?</summary><p>Uma verificação automática de uma característica da arquitetura (estrutura, tamanho, contrato, desempenho) que devolve passou ou falhou. A ideia vem de algoritmos evolutivos, em que a função de aptidão mede o quanto uma solução serve.</p></details>
+    <details><summary>Qual a diferença para um teste unitário?</summary><p>O teste unitário confere comportamento de uma unidade. A fitness function confere uma propriedade do sistema inteiro, como "as dependências apontam para dentro" ou "o p95 está abaixo de 200 ms".</p></details>
+    <details><summary>Que tipos de regra existem?</summary><p>Estruturais (camadas, ciclos), de tamanho e complexidade, de contrato (compatibilidade da API), de execução (latência, uso de memória), de segurança (dependências proibidas) e de operação (cobertura de testes, tempo de build).</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que é catraca (ratchet)?</summary><p>Uma regra que aceita o estado atual e só deixa melhorar. Se o legado tem 3 violações, 3 passam, 4 reprovam, e quando alguém corrige uma, o limite cai para 2.</p></details>
+    <details><summary>Quando rodar cada uma?</summary><p>As rápidas e determinísticas, a cada commit. As de execução, que precisam de carga, em uma etapa própria da esteira ou em ambientes de teste. As que dependem de produção viram alertas.</p></details>
+    <details><summary>Como começar sem parar o time?</summary><p>Escolhendo uma regra que já foi quebrada e doeu, escrevendo-a com catraca no estado atual, e acrescentando uma nova a cada vez que uma decisão de arquitetura for violada.</p></details>
+    <details><summary>Qual a diferença entre uma fitness function atômica e uma holística?</summary>
+      <p>A atômica verifica uma característica isolada num contexto controlado, como uma regra de dependência ou de API. A holística verifica várias juntas no sistema rodando, como latência sob carga com segurança e consistência ao mesmo tempo.</p>
+      <p>Atômicas são baratas e rodam em todo commit; holísticas pegam interações entre características, mas custam mais e rodam agendadas.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O teste de orçamento de latência falha uma vez a cada cinco execuções, sem mudança no código. O que fazer?</summary>
+      <p>A regra está medindo o ambiente, não o código. Estabilize o ambiente (máquina dedicada, aquecimento, mais amostras) ou compare com uma linha de base medida na mesma execução.</p>
+      <p class="fu"><b>Follow-up:</b> "E se não der para estabilizar?" Rode no agendamento com tendência e alerta, em vez de bloquear o merge.</p>
+      <p class="pit"><b>Erro comum:</b> pôr nova tentativa automática até passar.</p></details>
+    <details><summary>Um desenvolvedor ligou <code>freeze.refreeze</code> para o build passar antes do release. Como você evita isso?</summary>
+      <p>Proteja o arquivo congelado com donos de código e revise qualquer pull request que aumente o número de violações. Se o release precisar de exceção, ela é registrada com prazo.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a regra estiver errada?" Então mude a regra, com discussão, em vez de aceitar as violações em silêncio.</p>
+      <p class="pit"><b>Erro comum:</b> tratar o problema como falta de disciplina, sem mudar o processo.</p></details>
+    <details><summary>O time quer 40 regras de arquitetura na esteira a partir da semana que vem. Qual seria o seu plano?</summary>
+      <p>Comece por duas ou três ligadas a decisões que já foram quebradas, com catraca para o código existente. Acrescente regras quando uma revisão repetir a mesma observação.</p>
+      <p class="fu"><b>Follow-up:</b> "Como saber se uma regra vale a pena?" Se ela já pegou algo ou se a decisão que protege importa; regras que nunca falham e nem protegem nada importante podem sair.</p>
+      <p class="pit"><b>Erro comum:</b> ligar todas as regras bloqueando de uma vez.</p></details>
+  </div>
 </section>
 
 <section aria-labelledby="rn-h">
-  <span class="eyebrow">Rodando</span>
+  <span class="eyebrow">Rodando o exemplo</span>
   <h2 id="rn-h">Demo em 4 cenários</h2>
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=6
 ./mvnw -q compile exec:java -Dexec.args=fitness-functions</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/fitness/FitnessFunctionsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=06</code>.</p>
   <p class="hint">Cenários: revisão manual, esteira, catraca para o legado e uma regra nova. Saída real da demo:</p>
   <pre class="where">=====================================================
 1. Regras no wiki: a revisão pega o que o diff mostra
