@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Máquina de estados e ACL de status por banco · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.mk-bad { fill: var(--bad); }
+.state-big { font: 600 1.15rem var(--font-mono); margin: 4px 0 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html" aria-current="page">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 11</span>
+  <h1>Máquina de estados e ACL de status por banco</h1>
+  <p class="lede">Cada banco descreve o andamento de uma transferência com os seus próprios códigos, e eles não chegam em ordem. Uma camada anticorrupção por banco traduz cada código para um evento canônico, e uma máquina de estados decide se ele leva a transferência adiante, se já ficou para trás ou se contradiz o que já aconteceu.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">O banco informa, as duas versões reagem</h2>
+  <p class="hint">Escolha o banco e a operação, depois clique no que o banco informa, na ordem em que as mensagens chegam. Experimente um cenário pronto: a resposta atrasada da Aurora, o "OK" do Boreal ou o "02" do Cerrado numa transferência convencional.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Banco</span>
+    <div class="seg" id="bank">
+      <button data-bank="Aurora" aria-pressed="true">Aurora · granular</button>
+      <button data-bank="Boreal" aria-pressed="false">Boreal · OK ou ERRO</button>
+      <button data-bank="Cerrado" aria-pressed="false">Cerrado · códigos numéricos</button>
+    </div></div>
+  <div><span class="group-label">Operação</span>
+    <div class="seg" id="op">
+      <button data-op="INSTANTANEA" aria-pressed="true">Instantânea</button>
+      <button data-op="CONVENCIONAL" aria-pressed="false">Convencional</button>
+    </div></div>
+</div>
+<div class="toolbar">
+  <div><span class="group-label">Chega do banco</span>
+    <div class="seg" id="facts">
+      <button data-f="RECEBIDA">Recebida</button>
+      <button data-f="EM_PROCESSAMENTO">Em processamento</button>
+      <button data-f="LIQUIDADA">Liquidada</button>
+      <button data-f="SALDO">Rejeitada: saldo</button>
+      <button data-f="ENCERRADA">Rejeitada: conta encerrada</button>
+      <button data-f="DEVOLVIDA">Devolvida</button>
+      <button data-f="NOVO">Código novo (77)</button>
+    </div></div>
+  <div><span class="group-label">Cenários prontos</span>
+    <div class="seg" id="presets">
+      <button data-p="late">Resposta atrasada</button>
+      <button data-p="ok">"OK" do Boreal</button>
+      <button data-p="dois">"02" do Cerrado</button>
+      <button data-p="reset">Recomeçar</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: o código bruto na transferência</h3>
+    <p class="state-big" id="b-status"></p>
+    <dl class="kv"><dt>tela</dt><dd id="b-tela"></dd><dt>Reenviar</dt><dd id="b-re"></dd></dl></div>
+  <div class="card"><h3>Depois: ACL e máquina de estados</h3>
+    <p class="state-big" id="a-estado"></p>
+    <dl class="kv"><dt>último efeito</dt><dd id="a-efeito"></dd><dt>Reenviar</dt><dd id="a-re"></dd><dt>fila de análise</dt><dd id="a-fila"></dd></dl></div>
+</div>
+<div class="card" style="margin-top:12px"><h3>Mensagens na ordem de chegada</h3>
+  <pre class="log" id="log"></pre>
+  <div class="verdict" id="verdict" style="margin-top:10px"></div></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o código do banco vira regra de negócio</h2>
+  <p>Cada conector grava na transferência o código que o banco mandou, e o resto do sistema decide em cima desse texto. Funciona com um banco. Com três, as regras se espalham e os significados colidem:</p>
+  <ul>
+    <li>o <code>"OK"</code> do Boreal quer dizer "aceitei o pedido", mas fica na mesma lista de liquidação que o <code>"ACSC"</code> da Aurora, e o app avisa o cliente antes da hora;</li>
+    <li>o <code>"02"</code> do Cerrado é devolução numa transferência instantânea e "aguardando a janela" numa convencional, e o código não sabe a diferença;</li>
+    <li>a última mensagem sempre ganha: uma resposta atrasada faz uma transferência liquidada voltar para "em andamento", e uma recusa contraditória mostra o botão Reenviar para um dinheiro que já saiu;</li>
+    <li>um código que ninguém conhece cai no "em andamento", em silêncio.</li>
+  </ul>
+  <div class="codecol"><span class="file-tag">ANTES · ServicoLegado.java</span><pre><code>/** Cada conector grava o código do banco do jeito que veio. A última mensagem ganha. */
+<span class="k">public</span> <span class="k">void</span> registrarRetorno(TransferenciaLegada t, MensagemDoBanco m) {
+    t.status = m.codigo();
+}
+
+/** E o resto do sistema decide em cima do texto, banco por banco, em vários lugares. */
+<span class="k">public</span> <span class="k">boolean</span> concluida(TransferenciaLegada t) {
+    <span class="k">return</span> t.status.equals("ACSC") || t.status.equals("OK") || t.status.equals("01");
+}
+
+<span class="k">public</span> <span class="k">boolean</span> rejeitada(TransferenciaLegada t) {
+    <span class="k">return</span> t.status.equals("RJCT") || t.status.equals("ERRO") || t.status.equals("09");
+}
+
+<span class="k">public</span> <span class="k">boolean</span> devolvida(TransferenciaLegada t) {
+    <span class="k">return</span> t.status.equals("RTRN") || t.status.equals("02") || t.status.equals("04");
+}
+
+/** O que o cliente vê no app. */
+<span class="k">public</span> String situacaoNaTela(TransferenciaLegada t) {
+    <span class="k">if</span> (concluida(t)) <span class="k">return</span> "concluída: o dinheiro chegou";
+    <span class="k">if</span> (rejeitada(t)) <span class="k">return</span> "falhou: botão Reenviar";
+    <span class="k">if</span> (devolvida(t)) <span class="k">return</span> "devolvida";
+    <span class="k">return</span> "em andamento";                 <span class="c">// tudo o que não se reconhece cai aqui, em silêncio</span>
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Cinco estados, três respostas</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 340" role="img" aria-label="Máquina de estados: CRIADA, ENVIADA, LIQUIDADA e DEVOLVIDA em sequência, REJEITADA como ramo. Saltos para frente são aplicados, mensagens atrasadas são ignoradas e a troca de ramo é conflito.">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker>
+    <marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk-bad"/></marker>
+  </defs>
+  <rect x="20" y="70" width="120" height="56" rx="12" class="box-soft"/>
+  <text x="80" y="96" text-anchor="middle" class="t-title">CRIADA</text><text x="80" y="113" text-anchor="middle" class="t-stereo">ainda não enviada</text>
+  <rect x="210" y="70" width="120" height="56" rx="12" class="box-accent"/>
+  <text x="270" y="96" text-anchor="middle" class="t-title">ENVIADA</text><text x="270" y="113" text-anchor="middle" class="t-stereo">pedido no banco</text>
+  <rect x="400" y="70" width="120" height="56" rx="12" class="box-ok"/>
+  <text x="460" y="96" text-anchor="middle" class="t-title">LIQUIDADA</text><text x="460" y="113" text-anchor="middle" class="t-stereo">o dinheiro chegou</text>
+  <rect x="610" y="70" width="140" height="56" rx="12" class="box-soft"/>
+  <text x="680" y="96" text-anchor="middle" class="t-title">DEVOLVIDA</text><text x="680" y="113" text-anchor="middle" class="t-stereo">final</text>
+  <rect x="210" y="230" width="120" height="56" rx="12" class="box-soft"/>
+  <text x="270" y="256" text-anchor="middle" class="t-title">REJEITADA</text><text x="270" y="273" text-anchor="middle" class="t-stereo">final, com motivo</text>
+
+  <path d="M140 92 H208" class="edge" marker-end="url(#ar)"/>
+  <path d="M330 92 H398" class="edge" marker-end="url(#ar)"/>
+  <path d="M520 92 H608" class="edge" marker-end="url(#ar)"/>
+  <path d="M270 126 V228" class="edge" marker-end="url(#ar)"/>
+  <path d="M80 126 V258 H208" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M80 70 C80 34 460 34 460 68" class="edge-dash" marker-end="url(#ar)"/>
+  <text x="270" y="22" text-anchor="middle" class="t-small">salto: um aviso intermediário se perdeu → APLICADO</text>
+
+  <path d="M400 112 H332" class="edge-faint" marker-end="url(#ar)"/>
+  <text x="366" y="146" text-anchor="middle" class="t-small">atrasada</text><text x="366" y="160" text-anchor="middle" class="t-small">→ IGNORADO</text>
+
+  <path d="M460 126 V258 H332" class="edge-bad" marker-end="url(#arb)"/>
+  <text x="470" y="200" class="t-bad">troca de ramo → CONFLITO</text>
+  <text x="470" y="216" class="t-small">liquidada não vira rejeitada:</text>
+  <text x="470" y="230" class="t-small">nada muda e vai para análise</text>
+
+  <text x="20" y="320" class="t-ok">Para frente, inclusive pulando etapas: aplica. Para trás: ignora. Para o outro ramo: conflito.</text>
+</svg>
+</div><figcaption>A tabela de transições em <code>Estado.proximos()</code> já inclui todos os saltos para frente (de <code>CRIADA</code> também se vai direto a <code>DEVOLVIDA</code>), e o diagrama mostra só dois deles. Como a tabela é fechada, saber se um evento "ficou para trás" é só perguntar se o estado atual está entre os próximos dele.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: estados canônicos, um agregado que decide e uma tradução por banco</h2>
+  <p>Os estados canônicos são só os que mudam uma decisão da plataforma. "Recebido" e "em processamento" da Aurora viram o mesmo <code>ENVIADA</code>, porque nada muda entre os dois. Os eventos são uma <code>sealed interface</code> com um record por tipo, e <code>Rejeitada</code> carrega o motivo no vocabulário da plataforma.</p>
+  <p>O agregado <code>Transferencia</code> só muda por <code>aplicar</code>, que devolve uma de três respostas. Um evento repetido ou atrasado não é erro: é a rede funcionando como sempre funciona. Só a contradição para numa fila de análise.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Estado.java</span><pre><code>/**
+ * Os estados canônicos de uma transferência: só os que mudam uma decisão da plataforma.
+ * "Recebido" e "em processamento" do banco são o mesmo ENVIADA aqui, porque nada muda entre os dois.
+ */
+<span class="k">public</span> <span class="k">enum</span> Estado {
+    CRIADA, ENVIADA, LIQUIDADA, REJEITADA, DEVOLVIDA;
+
+    /**
+     * Para onde se pode ir a partir daqui. Pular etapas é permitido (um aviso intermediário pode se perder),
+     * por isso a tabela já inclui os saltos: de CRIADA dá para ir direto a LIQUIDADA.
+     */
+    <span class="k">public</span> Set&lt;Estado&gt; proximos() {
+        <span class="k">return</span> <span class="k">switch</span> (this) {
+            <span class="k">case</span> CRIADA -&gt; EnumSet.of(ENVIADA, LIQUIDADA, DEVOLVIDA, REJEITADA);
+            <span class="k">case</span> ENVIADA -&gt; EnumSet.of(LIQUIDADA, DEVOLVIDA, REJEITADA);
+            <span class="k">case</span> LIQUIDADA -&gt; EnumSet.of(DEVOLVIDA);
+            <span class="k">case</span> REJEITADA, DEVOLVIDA -&gt; EnumSet.noneOf(Estado.<span class="k">class</span>);      <span class="c">// finais</span>
+        };
+    }
+
+    /** Este estado já ficou para trás de {@code atual}? Como a tabela inclui os saltos, basta olhar os próximos. */
+    <span class="k">public</span> <span class="k">boolean</span> ficouParaTrasDe(Estado atual) {
+        <span class="k">return</span> proximos().contains(atual);
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">Transferencia.java</span><pre><code>/**
+ * A única porta para mudar o estado, com três respostas possíveis:
+ * o evento leva adiante, é repetido ou atrasado (o estado já passou por ali),
+ * ou contradiz o que já aconteceu. Nos dois últimos casos, nada muda.
+ */
+<span class="k">public</span> Efeito aplicar(Evento evento) {
+    Estado destino = evento.destino();
+    <span class="k">if</span> (destino == estado || destino.ficouParaTrasDe(estado)) {
+        <span class="k">return</span> Efeito.IGNORADO;
+    }
+    <span class="k">if</span> (!estado.proximos().contains(destino)) {
+        <span class="k">return</span> Efeito.CONFLITO;
+    }
+    estado = destino;
+    historico.add(destino);
+    <span class="k">if</span> (evento <span class="k">instanceof</span> Evento.Rejeitada r) {
+        motivo = r.motivo();
+    }
+    <span class="k">return</span> Efeito.APLICADO;
+}
+
+/** Reenviar só faz sentido numa recusa que pode mudar. Uma liquidada nunca oferece reenvio. */
+<span class="k">public</span> <span class="k">boolean</span> podeReenviar() {
+    <span class="k">return</span> estado == Estado.REJEITADA &amp;&amp; motivo.podeReenviar();
+}</code></pre></div></div>
+  <p>Cada banco tem a sua camada anticorrupção, e só ela conhece os códigos dele. O Cerrado precisa da operação para saber o que <code>"02"</code> significa, e um código fora da tabela lança <code>CodigoDesconhecido</code> em vez de cair num padrão. O serviço junta as duas peças e manda para análise o que a máquina não pode decidir sozinha.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">AclCerrado.java</span><pre><code>@Override
+<span class="k">public</span> Evento traduzir(MensagemDoBanco m) {
+    <span class="k">return</span> <span class="k">switch</span> (m.codigo()) {
+        <span class="k">case</span> "00" -&gt; <span class="k">new</span> Evento.Aceita();
+        <span class="k">case</span> "01" -&gt; <span class="k">new</span> Evento.Liquidada();
+        <span class="k">case</span> "02" -&gt; <span class="k">switch</span> (m.operacao()) {                 <span class="c">// o mesmo código, dois significados</span>
+            <span class="k">case</span> INSTANTANEA -&gt; <span class="k">new</span> Evento.Devolvida();
+            <span class="k">case</span> CONVENCIONAL -&gt; <span class="k">new</span> Evento.Aceita();        <span class="c">// aguardando a janela de liquidação</span>
+        };
+        <span class="k">case</span> "04" -&gt; <span class="k">new</span> Evento.Devolvida();
+        <span class="k">case</span> "09" -&gt; <span class="k">new</span> Evento.Rejeitada(<span class="k">switch</span> (m.detalhe()) {
+            <span class="k">case</span> "motivo=1" -&gt; MotivoDeRecusa.CONTA_INVALIDA;
+            <span class="k">case</span> "motivo=2" -&gt; MotivoDeRecusa.CONTA_ENCERRADA;
+            <span class="k">case</span> "motivo=3" -&gt; MotivoDeRecusa.SALDO_INSUFICIENTE;
+            <span class="k">default</span> -&gt; <span class="k">throw</span> <span class="k">new</span> CodigoDesconhecido(m);
+        });
+        <span class="k">default</span> -&gt; <span class="k">throw</span> <span class="k">new</span> CodigoDesconhecido(m);          <span class="c">// código novo: falha na fronteira</span>
+    };
+}</code></pre></div><div class="codecol"><span class="file-tag">ServicoDeTransferencias.java</span><pre><code><span class="k">public</span> Recebimento receber(Transferencia t, MensagemDoBanco m) {
+    Evento evento;
+    <span class="k">try</span> {
+        evento = tradutores.get(m.banco()).traduzir(m);
+    } <span class="k">catch</span> (CodigoDesconhecido e) {
+        filaDeAnalise.add(t.id() + ": " + e.getMessage());
+        <span class="k">return</span> <span class="k">new</span> Recebimento("sem tradução", Efeito.SEM_TRADUCAO);
+    }
+    Efeito efeito = t.aplicar(evento);
+    <span class="k">if</span> (efeito == Efeito.CONFLITO) {
+        filaDeAnalise.add(t.id() + ": " + Evento.descrever(evento) + " contradiz o estado " + t.estado());
+    }
+    <span class="k">return</span> <span class="k">new</span> Recebimento(Evento.descrever(evento), efeito);
+}</code></pre></div></div>
+  <p class="hint">Os bancos vêm do simulador compartilhado da trilha (<code>connectivity/simulator</code>). Ele usa um relógio próprio e uma semente, e por isso a mesma execução gera sempre as mesmas mensagens, na mesma ordem. Os próximos exemplos acrescentam falhas a ele, e o exemplo 18 usa essa reprodutibilidade para testar.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Um banco só, poucos estados</h3><p>Com uma integração e três estados, um enum e um <code>if</code> bem colocado resolvem. A camada por banco e a tabela de transições se pagam quando o segundo banco chega com outro vocabulário.</p></div><div class="note warn"><h3>Estados demais</h3><p>Copiar para o modelo canônico todos os estados de todos os bancos recria o problema dentro da plataforma. Se ninguém decide nada diferente entre dois estados, eles são um só.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Não sabe o que fazer quando o banco não responde (é o resultado desconhecido do exemplo 12), não garante que a mensagem veio do banco nem descarta duplicadas na entrada (exemplo 13) e não inventa a liquidação de um banco que só confirma no arquivo do dia seguinte (exemplos 14 e 15).</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Comparações com códigos de banco espalhadas pelo código, um status que "volta" na tela do cliente, ou um banco novo que exige mexer em regras que nada têm a ver com ele.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>DDD estratégico: contextos e ACL (exemplo 03)</td><td>A mesma camada anticorrupção, aplicada a cada banco: o vocabulário externo termina na fronteira, e um código desconhecido falha ali.</td></tr>
+    <tr><td>DDD tático: agregados (exemplo 02)</td><td><code>Transferencia</code> é um agregado: só ela decide se uma transição vale, e ninguém altera o estado por fora.</td></tr>
+    <tr><td>State (exemplo 05 do design-pattern-learning)</td><td>Lá, cada estado é um objeto com o seu comportamento. Aqui, os estados têm pouco comportamento e muitas transições, então uma tabela num enum é mais clara do que uma classe por estado.</td></tr>
+    <tr><td>Sistema de pagamentos (exemplo 41 do system-design-learning)</td><td>A visão de ponta a ponta: estado <code>DESCONHECIDO</code>, webhooks que só andam para frente e conciliação. Este exemplo aprofunda a tradução por banco e as três respostas da máquina.</td></tr>
+    <tr><td>Property-based testing (exemplo 08)</td><td>A regra "nenhuma ordem de chegada faz o estado voltar" é uma propriedade: gere sequências aleatórias de mensagens e confira o estado final.</td></tr>
+    <tr><td>Idempotência e resultado desconhecido (exemplo 12)</td><td>O próximo da trilha: acrescenta o estado em que não se sabe se o banco executou, e como sair dele.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Integrações financeiras convivem com vocabulários padronizados e proprietários ao mesmo tempo. O padrão de mercado é o mesmo do exemplo: guardar o retorno bruto, traduzir para um modelo próprio e tornar as transições explícitas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">ISO 20022 · relatórios de status de pagamento</span><h3>Um vocabulário comum, e ainda assim uma tradução</h3>
+      <p><b>Problema:</b> cada banco descrevia o andamento de um pagamento do seu jeito.</p>
+      <p><b>Escolha:</b> mensagens padronizadas com códigos de status (como <code>RCVD</code>, <code>ACSP</code>, <code>ACSC</code> e <code>RJCT</code>) e códigos de motivo para a recusa (como <code>AC01</code>, <code>AC04</code> e <code>AM04</code>), que inspiraram o banco Aurora.</p>
+      <p><b>Por quê:</b> um vocabulário compartilhado reduz o número de dialetos a traduzir.</p>
+      <p><b>Trade-off:</b> cada banco usa um subconjunto diferente e às vezes com sentidos próprios. A camada por banco continua necessária, só fica menor.</p></div>
+    <div class="case"><span class="who">Stripe · PaymentIntent</span><h3>A máquina de estados como contrato público</h3>
+      <p><b>Problema:</b> um pagamento passa por etapas que exigem ações diferentes de quem integra (autenticar, aguardar, capturar).</p>
+      <p><b>Escolha:</b> um objeto com status documentados (como <code>requires_action</code>, <code>processing</code> e <code>succeeded</code>) e eventos de webhook para as mudanças de estado.</p>
+      <p><b>Por quê:</b> quem integra programa contra estados e transições conhecidos, e não contra mensagens soltas.</p>
+      <p><b>Trade-off:</b> quem integra precisa tratar todos os status, inclusive os raros, e lidar com eventos que chegam fora de ordem.</p></div>
+    <div class="case"><span class="who">PIX · mensagens no padrão ISO 20022</span><h3>A devolução como operação própria</h3>
+      <p><b>Problema:</b> devolver dinheiro de uma transferência já liquidada sem reescrever o que aconteceu.</p>
+      <p><b>Escolha:</b> a devolução é uma mensagem própria, que referencia a transação original.</p>
+      <p><b>Por quê:</b> o histórico continua verdadeiro: a transferência foi liquidada, e depois houve uma devolução.</p>
+      <p><b>Trade-off:</b> uma devolução parcial não cabe num estado <code>DEVOLVIDA</code>. Num sistema real, ela tende a virar uma entidade com o seu próprio ciclo, ligada à transferência.</p></div>
+    <div class="case"><span class="who">Spring Statemachine</span><h3>A máquina como biblioteca</h3>
+      <p><b>Problema:</b> fluxos com muitos estados, ações nas transições e regras de guarda.</p>
+      <p><b>Escolha:</b> estados, eventos e transições declarados em configuração, com guardas, ações e persistência do estado.</p>
+      <p><b>Por quê:</b> a tabela de transições fica num lugar só, e o framework recusa eventos que não têm transição.</p>
+      <p><b>Trade-off:</b> é muito mais peso do que um enum com <code>switch</code>. Para cinco estados sem ações, a tabela do exemplo é mais simples de ler e de testar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem como o estado é guardado e o que acontece com um código desconhecido. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>JPA</td><td class="param"><code>@Enumerated</code></td><td>como o enum do estado vai para a coluna</td><td><code>EnumType.ORDINAL</code></td><td>guardar a posição e depois inserir um estado no meio do enum: as linhas antigas mudam de significado</td></tr>
+      <tr><td>JPA</td><td class="param"><code>@Version</code></td><td>trava otimista: duas transições concorrentes não passam as duas</td><td>sem versão</td><td>webhook e consulta chegando juntos, cada um aplicando a sua transição a partir do mesmo estado</td></tr>
+      <tr><td>SQL</td><td class="param"><code>CHECK (estado IN (...))</code></td><td>o banco recusa estados fora do modelo</td><td>—</td><td>coluna de texto livre, que aceita o código bruto do banco "só desta vez"</td></tr>
+      <tr><td>SQL</td><td class="param"><code>UPDATE ... WHERE estado IN (...)</code></td><td>a transição só acontece se o estado atual permitir</td><td>—</td><td>não olhar quantas linhas foram alteradas, e tratar como aplicada uma transição recusada</td></tr>
+      <tr><td>Jackson</td><td class="param"><code>READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE</code></td><td>valor desconhecido vira o <code>@JsonEnumDefaultValue</code></td><td>desligado</td><td>ligar para um status de banco: o código novo vira um padrão em silêncio, como o "em andamento" do antes</td></tr>
+      <tr><td>Spring Statemachine</td><td class="param">resultado do envio do evento</td><td>diz se o evento foi aceito ou negado pela máquina</td><td>—</td><td>ignorar o resultado: o evento negado some sem log nem análise</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">A transição no banco de dados e o retorno bruto guardado</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">transferencia.sql · o estado canônico</span>
+<pre><span class="k">CREATE TABLE</span> transferencia (
+  id     VARCHAR(40) <span class="k">PRIMARY KEY</span>,
+  banco  VARCHAR(20) <span class="k">NOT NULL</span>,
+  estado VARCHAR(12) <span class="k">NOT NULL</span>
+         <span class="k">CHECK</span> (estado <span class="k">IN</span> ('CRIADA','ENVIADA','LIQUIDADA','REJEITADA','DEVOLVIDA')),
+  versao <span class="k">INT</span> <span class="k">NOT NULL</span>
+);
+
+<span class="c">-- a transição é um UPDATE condicional: só anda se o estado atual permite</span>
+<span class="hl"><span class="k">UPDATE</span> transferencia <span class="k">SET</span> estado = 'LIQUIDADA', versao = versao + 1
+ <span class="k">WHERE</span> id = :id <span class="k">AND</span> estado <span class="k">IN</span> ('CRIADA','ENVIADA');</span>
+<span class="c">-- 0 linhas: o estado já passou (ignorar) ou está no outro ramo (conflito)</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">retorno_do_banco.sql · o que o banco disse, como disse</span>
+<pre><span class="k">CREATE TABLE</span> retorno_do_banco (
+  id_transferencia VARCHAR(40) <span class="k">NOT NULL</span>,
+  banco            VARCHAR(20) <span class="k">NOT NULL</span>,
+  codigo           VARCHAR(10) <span class="k">NOT NULL</span>,
+  detalhe          VARCHAR(200),
+  recebido_em      <span class="k">TIMESTAMP</span> <span class="k">NOT NULL</span>,
+<span class="hl">  efeito           VARCHAR(12) <span class="k">NOT NULL</span>  <span class="c">-- APLICADO, IGNORADO, CONFLITO, SEM_TRADUCAO</span></span>
+);</pre>
+      <p class="hint">O estado é canônico, mas o retorno bruto fica guardado: é ele que a conciliação (exemplo 15) e a análise de um conflito vão consultar. Com o efeito gravado junto, dá para contar <code>SEM_TRADUCAO</code> por banco e descobrir um código novo no mesmo dia.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Conflito e código desconhecido viram alerta</h3><p>Uma métrica por banco e por efeito. Um pico de <code>SEM_TRADUCAO</code> quase sempre é o banco mudando o contrato sem avisar.</p></div>
+    <div class="note"><h3>Fila de análise com dono e prazo</h3><p>Um conflito entre liquidada e rejeitada pode ser dinheiro em lugar errado. Cada item tem responsável e prazo, e é resolvido consultando o banco ou o extrato.</p></div>
+    <div class="note"><h3>Teste de tabela por banco</h3><p>Para cada banco, cada operação e cada fato, a tradução esperada. Quando a documentação do banco muda, o teste muda junto, revisado como regra de negócio.</p></div>
+    <div class="note"><h3>Estado final não se reabre</h3><p>Corrigir uma liquidação errada é um evento novo (estorno, devolução), não um <code>UPDATE</code> que volta o estado. O histórico precisa continuar verdadeiro.</p></div>
+    <div class="note"><h3>O cliente vê o estado canônico</h3><p>App, extrato e notificação leem o mesmo estado. Nenhuma tela decide nada a partir do código do banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Por que não guardar o status que o banco devolveu e pronto?</summary><p>Porque o significado depende do banco, e às vezes da operação. Guardar o código bruto espalha esse conhecimento por todas as regras que leem o status. O bruto fica guardado para auditoria, e o estado que as regras usam é o canônico.</p></details>
+    <details><summary>O que é uma transição inválida, e o que fazer com ela?</summary><p>É um evento que leva a um estado que não pode vir depois do atual. Separe dois casos: o evento atrasado ou repetido, que fica para trás e é ignorado, e a contradição (liquidada e depois rejeitada), que não muda nada e vai para análise.</p></details>
+    <details><summary>Por que permitir pular etapas?</summary><p>Porque um aviso intermediário pode se perder. Se o banco diz que liquidou, recusar porque o "recebido" nunca chegou deixaria a transferência presa num estado falso.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Enum com tabela ou o padrão State?</summary><p>State brilha quando cada estado tem muito comportamento próprio. Uma transferência tem pouco comportamento por estado e muitas regras de transição, então uma tabela explícita é mais fácil de ler, testar e comparar com a documentação dos bancos.</p></details>
+    <details><summary>Como decidir quais estados entram no modelo canônico?</summary><p>Pelas decisões que a plataforma toma. Se nenhuma regra, tela ou notificação muda entre dois estados de um banco, eles viram um só. Se um banco não informa algo (o Boreal não informa liquidação), o modelo não pode fingir que sabe.</p></details>
+    <details><summary>Onde fica a tradução: no conector, num serviço central ou no domínio?</summary><p>Na fronteira de cada banco, junto do conector. O domínio só conhece eventos canônicos. Um serviço central com o mapa de todos os bancos vira o lugar onde todo banco novo esbarra em todos os outros.</p></details>
+    <details><summary>Como testar uma máquina dessas?</summary><p>Teste de tabela para a tradução (banco, operação e código), teste das três respostas de <code>aplicar</code> e uma propriedade: para qualquer permutação de uma sequência válida de mensagens, o estado final é o mesmo e nunca volta.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O app avisou o cliente que o dinheiro chegou, mas ele só chegou no dia seguinte. O que aconteceu?</summary>
+      <p>Um código de aceite foi tratado como liquidação. É o "OK" do Boreal: o banco só confirma no arquivo de retorno, e o conector não podia ter suposto o contrário.</p>
+      <p class="fu"><b>Follow-up:</b> "E como o cliente fica sabendo, então?" O estado fica <code>ENVIADA</code> até o arquivo do dia seguinte confirmar, e a notificação sai na transição para <code>LIQUIDADA</code>.</p>
+      <p class="pit"><b>Erro comum:</b> mandar a notificação de liquidação no aceite "porque quase sempre dá certo".</p></details>
+    <details><summary>Chegou uma recusa para uma transferência já liquidada. O que o sistema faz?</summary>
+      <p>Nada muda no estado, e o caso vai para análise. A recusa contradiz o que já aconteceu: pode ser um erro do banco, uma mensagem de outra transferência ou dinheiro realmente em lugar errado.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a recusa estiver certa?" Então a correção é um evento novo, confirmado pelo banco ou pelo extrato, e não uma volta de estado.</p>
+      <p class="pit"><b>Erro comum:</b> aplicar a última mensagem e oferecer Reenviar, o que paga duas vezes.</p></details>
+    <details><summary>O banco passou a mandar um código que não está na documentação. Como você descobre?</summary>
+      <p>A tradução recusa o código, a transferência fica como estava, e o caso aparece na fila de análise e na métrica de <code>SEM_TRADUCAO</code> do banco.</p>
+      <p class="fu"><b>Follow-up:</b> "Não seria melhor mapear para um estado genérico?" Seria esconder o problema: o genérico é o "em andamento" que nunca termina.</p>
+      <p class="pit"><b>Erro comum:</b> um <code>default</code> que devolve "em processamento".</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=11
+./mvnw -q compile exec:java -Dexec.args=state-machine</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/statemachine/MaquinaDeEstadosDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=11</code>.</p>
+  <p class="hint">Cenários: o código do banco virando regra, a última mensagem ganhando, a tradução por banco, a máquina de estados decidindo, a ordem de chegada sorteada por semente e o código novo. Saída real da demo:</p>
+  <pre class="where">=================================================
+1. Antes: o código do banco vira regra de negócio
+=================================================
+  Boreal  INSTANTANEA  fato real RECEBIDA         → código "OK"   → tela: concluída: o dinheiro chegou
+  Cerrado CONVENCIONAL fato real EM_PROCESSAMENTO → código "02"   → tela: devolvida
+  Cerrado CONVENCIONAL fato real (código novo)    → código "77"   → tela: em andamento
+  Boreal só aceitou o pedido, e o app avisou o cliente que o dinheiro chegou.
+  Cerrado ainda está processando, e o app mostra devolução: "02" muda de sentido conforme a operação.
+  O código 77 não está em nenhum if, e a transferência fica "em andamento" sem ninguém saber.
+
+=================================
+2. Antes: a última mensagem ganha
+=================================
+  chega ACSC      (gerada às 12:00:02) → tela: concluída: o dinheiro chegou
+  chega ACSP      (gerada às 12:00:01) → tela: em andamento
+  chega RJCT AC04 (gerada às 12:00:03) → tela: falhou: botão Reenviar
+  ACSP era a resposta atrasada de uma consulta, e fez a tela voltar para "em andamento".
+  RJCT contradiz a liquidação, e o botão Reenviar paga a mesma transferência duas vezes.
+
+===========================================================
+3. Depois: cada banco traduzido na sua camada anticorrupção
+===========================================================
+  fato no banco                  Aurora             Boreal             Cerrado instant.     Cerrado conv.
+  RECEBIDA                       RCVD → aceita      OK → aceita        00 → aceita          00 → aceita
+  EM_PROCESSAMENTO               ACSP → aceita      OK → aceita        00 → aceita          02 → aceita
+  LIQUIDADA                      ACSC → liquidada   OK → aceita        01 → liquidada       01 → liquidada
+  REJEITADA_SALDO_INSUFICIENTE   RJCT → rejeitada   ERRO → rejeitada   09 → rejeitada       09 → rejeitada
+  DEVOLVIDA                      RTRN → devolvida   OK → aceita        02 → devolvida       04 → devolvida
+
+  Aurora AM04, Boreal "saldo insuficiente " e Cerrado motivo=3 viram o mesmo SALDO_INSUFICIENTE.
+  Boreal: liquidada e devolvida viram "aceita". A tradução não inventa o que o banco não disse.
+  Cerrado: "02" vira devolvida ou aceita conforme a operação, e só a camada do Cerrado sabe disso.
+
+=================================================
+4. Depois: a máquina de estados decide o que vale
+=================================================
+  chega ACSC (gerada às 12:00:02) → liquidada                    → APLICADO  estado LIQUIDADA
+  chega ACSP (gerada às 12:00:01) → aceita                       → IGNORADO  estado LIQUIDADA
+  chega RJCT (gerada às 12:00:03) → rejeitada (CONTA_ENCERRADA)  → CONFLITO  estado LIQUIDADA
+  Reenviar disponível: false
+  Boreal "OK" → aceita → APLICADO, estado ENVIADA: o app mostra "em processamento" até o arquivo de retorno.
+  recusa por saldo insuficiente → Reenviar: true; por conta encerrada → Reenviar: false (antes, as duas mostravam o botão)
+  fila de análise: [T-4: rejeitada (CONTA_ENCERRADA) contradiz o estado LIQUIDADA]
+
+========================================================================
+5. As mesmas três mensagens em ordens diferentes, sorteadas pela semente
+========================================================================
+  semente 1: chegam ACSP, ACSC, RCVD → antes: em andamento                   depois: LIQUIDADA
+  semente 2: chegam ACSC, RCVD, ACSP → antes: em andamento                   depois: LIQUIDADA
+  semente 3: chegam RCVD, ACSP, ACSC → antes: concluída: o dinheiro chegou   depois: LIQUIDADA
+  semente 4: chegam RCVD, ACSP, ACSC → antes: concluída: o dinheiro chegou   depois: LIQUIDADA
+  semente 5: chegam ACSP, RCVD, ACSC → antes: concluída: o dinheiro chegou   depois: LIQUIDADA
+  semente 6: chegam ACSC, RCVD, ACSP → antes: em andamento                   depois: LIQUIDADA
+  Antes, o resultado depende de qual mensagem chegou por último. Depois, é sempre LIQUIDADA.
+  E cada semente reproduz exatamente a mesma ordem: é isso que o exemplo 18 vai explorar.
+
+======================================================
+6. Código novo: a fronteira recusa em vez de adivinhar
+======================================================
+  chega "00" → antes: tela "em andamento" | depois: aceita       → APLICADO     estado ENVIADA
+  chega "77" → antes: tela "em andamento" | depois: sem tradução → SEM_TRADUCAO estado ENVIADA
+  fila de análise: [T-8: Cerrado mandou o código "77", que não tem tradução]
+  A transferência continua ENVIADA e alguém fica sabendo hoje, não quando o cliente reclamar.</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  // Dialeto de cada banco, igual ao simulador em Java (BancoAurora, BancoBoreal, BancoCerrado).
+  const DIALETO = {
+    Aurora: (f) => ({ RECEBIDA: ["RCVD", "recebido"], EM_PROCESSAMENTO: ["ACSP", "em processamento"], LIQUIDADA: ["ACSC", "liquidado"],
+      SALDO: ["RJCT", "AM04"], ENCERRADA: ["RJCT", "AC04"], DEVOLVIDA: ["RTRN", "devolvido pelo recebedor"] })[f],
+    Boreal: (f) => ({ RECEBIDA: ["OK", "processado"], EM_PROCESSAMENTO: ["OK", "processado"], LIQUIDADA: ["OK", "processado"],
+      DEVOLVIDA: ["OK", "processado"], SALDO: ["ERRO", "saldo insuficiente "], ENCERRADA: ["ERRO", "Conta encerrada"] })[f],
+    Cerrado: (f, op) => ({ RECEBIDA: ["00", ""], EM_PROCESSAMENTO: op === "INSTANTANEA" ? ["00", ""] : ["02", "aguardando janela"],
+      LIQUIDADA: ["01", ""], DEVOLVIDA: op === "INSTANTANEA" ? ["02", ""] : ["04", ""], SALDO: ["09", "motivo=3"], ENCERRADA: ["09", "motivo=2"] })[f]
+  };
+  const ev = (destino, nome, motivo) => ({ destino, nome, motivo });
+  const ACEITA = ev("ENVIADA", "aceita"), LIQ = ev("LIQUIDADA", "liquidada"), DEV = ev("DEVOLVIDA", "devolvida");
+  const rej = m => m ? ev("REJEITADA", "rejeitada (" + m + ")", m) : null;
+  // Camada anticorrupção de cada banco (AclAurora, AclBoreal, AclCerrado). null = sem tradução.
+  const ACL = {
+    Aurora: (c, d) => ({ RCVD: ACEITA, ACSP: ACEITA, ACSC: LIQ, RTRN: DEV })[c]
+      || (c === "RJCT" ? rej({ AC01: "CONTA_INVALIDA", AC04: "CONTA_ENCERRADA", AM04: "SALDO_INSUFICIENTE" }[d]) : null),
+    Boreal: (c, d) => c === "OK" ? ACEITA
+      : c === "ERRO" ? rej({ "conta invalida": "CONTA_INVALIDA", "conta encerrada": "CONTA_ENCERRADA", "saldo insuficiente": "SALDO_INSUFICIENTE" }[d.trim().toLowerCase()]) : null,
+    Cerrado: (c, d, op) => ({ "00": ACEITA, "01": LIQ, "04": DEV })[c]
+      || (c === "02" ? (op === "INSTANTANEA" ? DEV : ACEITA) : null)
+      || (c === "09" ? rej({ "motivo=1": "CONTA_INVALIDA", "motivo=2": "CONTA_ENCERRADA", "motivo=3": "SALDO_INSUFICIENTE" }[d]) : null)
+  };
+  // Estado.proximos(): a tabela já inclui os saltos para frente.
+  const PROX = { CRIADA: ["ENVIADA", "LIQUIDADA", "DEVOLVIDA", "REJEITADA"], ENVIADA: ["LIQUIDADA", "DEVOLVIDA", "REJEITADA"],
+    LIQUIDADA: ["DEVOLVIDA"], REJEITADA: [], DEVOLVIDA: [] };
+  // ServicoLegado: a última mensagem ganha e as regras leem o código bruto.
+  const tela = s => ["ACSC", "OK", "01"].includes(s) ? "concluída: o dinheiro chegou"
+    : ["RJCT", "ERRO", "09"].includes(s) ? "falhou: botão Reenviar"
+    : ["RTRN", "02", "04"].includes(s) ? "devolvida" : "em andamento";
+  const PRESETS = {
+    late: { bank: "Aurora", op: "INSTANTANEA", seq: ["LIQUIDADA", "EM_PROCESSAMENTO", "ENCERRADA"] },
+    ok: { bank: "Boreal", op: "INSTANTANEA", seq: ["RECEBIDA"] },
+    dois: { bank: "Cerrado", op: "CONVENCIONAL", seq: ["RECEBIDA", "EM_PROCESSAMENTO"] }
+  };
+
+  let bank = "Aurora", op = "INSTANTANEA", s;
+  function reset() { s = { status: "NOVA", estado: "CRIADA", motivo: null, efeito: "—", fila: [], log: [], seg: 0, ultimo: null }; }
+
+  function chega(f) {
+    const [codigo, detalhe] = f === "NOVO" ? ["77", ""] : DIALETO[bank](f, op);
+    s.seg += 1;
+    const hora = "12:00:" + String(s.seg).padStart(2, "0");
+    s.status = codigo;                                   // antes
+    const e = ACL[bank](codigo, detalhe, op);            // depois
+    let efeito, traducao;
+    if (!e) { efeito = "SEM_TRADUCAO"; traducao = "sem tradução"; s.fila.push(bank + " mandou o código \"" + codigo + "\""); }
+    else {
+      traducao = e.nome;
+      if (e.destino === s.estado || PROX[e.destino].includes(s.estado)) efeito = "IGNORADO";
+      else if (!PROX[s.estado].includes(e.destino)) { efeito = "CONFLITO"; s.fila.push(e.nome + " contradiz " + s.estado); }
+      else { efeito = "APLICADO"; s.estado = e.destino; if (e.motivo) s.motivo = e.motivo; }
+    }
+    s.efeito = efeito; s.ultimo = efeito;
+    s.log.push(hora + "  " + (codigo + (detalhe && codigo !== "OK" ? " " + detalhe.trim() : "")).padEnd(22) + " antes: " + tela(codigo).padEnd(30) + "depois: " + traducao + " → " + efeito);
+  }
+
+  function veredito() {
+    const t = tela(s.status), est = s.estado, reA = est === "REJEITADA" && s.motivo === "SALDO_INSUFICIENTE";
+    if (!s.log.length) return ["", "Escolha o que o banco informa."];
+    if (s.ultimo === "SEM_TRADUCAO") return ["bad", "💥 Código desconhecido: a tela antiga segue \"" + t + "\" em silêncio. A nova não mudou nada e mandou o caso para análise."];
+    if (t.startsWith("falhou") && (est === "LIQUIDADA" || est === "DEVOLVIDA")) return ["bad", "💥 O dinheiro já saiu, e a tela antiga oferece Reenviar: pagaria duas vezes."];
+    if (t.startsWith("falhou") && est === "REJEITADA" && !reA) return ["bad", "💥 A tela antiga oferece Reenviar para uma recusa que vai se repetir (" + s.motivo + ")."];
+    if (t.startsWith("concluída") && est !== "LIQUIDADA") return ["bad", "💥 A tela antiga diz que o dinheiro chegou, mas o estado canônico é " + est + "."];
+    if (t === "devolvida" && est !== "DEVOLVIDA") return ["bad", "💥 A tela antiga mostra devolução, mas o estado canônico é " + est + "."];
+    if (t === "em andamento" && (est === "LIQUIDADA" || est === "DEVOLVIDA" || est === "REJEITADA")) return ["bad", "💥 Uma mensagem atrasada fez a tela antiga voltar para \"em andamento\". O estado canônico continua " + est + "."];
+    return ["ok", "✓ As duas versões concordam nesta sequência. Tente outra ordem."];
+  }
+
+  function render() {
+    document.querySelectorAll("[data-bank]").forEach(b => b.setAttribute("aria-pressed", b.dataset.bank === bank));
+    document.querySelectorAll("[data-op]").forEach(b => b.setAttribute("aria-pressed", b.dataset.op === op));
+    $("b-status").textContent = "status = \"" + s.status + "\"";
+    $("b-tela").textContent = tela(s.status);
+    $("b-re").textContent = tela(s.status).startsWith("falhou") ? "sim" : "não";
+    $("a-estado").textContent = s.estado + (s.motivo ? " · " + s.motivo : "");
+    $("a-efeito").textContent = s.efeito;
+    $("a-re").textContent = s.estado === "REJEITADA" && s.motivo === "SALDO_INSUFICIENTE" ? "sim" : "não";
+    $("a-fila").textContent = s.fila.length ? s.fila.join("; ") : "vazia";
+    $("log").textContent = s.log.length ? s.log.join("\n") : bank + " · " + (op === "INSTANTANEA" ? "instantânea" : "convencional") + ": nenhuma mensagem ainda.";
+    const [cls, txt] = veredito();
+    const v = $("verdict"); v.className = "verdict " + cls; v.textContent = txt;
+  }
+
+  document.querySelectorAll("[data-bank]").forEach(b => b.addEventListener("click", () => { bank = b.dataset.bank; reset(); render(); }));
+  document.querySelectorAll("[data-op]").forEach(b => b.addEventListener("click", () => { op = b.dataset.op; reset(); render(); }));
+  document.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => { chega(b.dataset.f); render(); }));
+  document.querySelectorAll("[data-p]").forEach(b => b.addEventListener("click", () => {
+    const p = PRESETS[b.dataset.p];
+    if (p) { bank = p.bank; op = p.op; }
+    reset();
+    if (p) p.seq.forEach(chega);
+    render();
+  }));
+  reset(); render();
+})();
+
+</script>
+</html>

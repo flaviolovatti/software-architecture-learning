@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Idempotência e resultado desconhecido · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.15rem var(--font-mono); margin: 4px 0 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0 0 10px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html" aria-current="page">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 12</span>
+  <h1>Idempotência e resultado desconhecido</h1>
+  <p class="lede">Um timeout não diz se o banco executou a transferência. Tratar como falha e tentar de novo paga duas vezes; tratar como sucesso esconde o que se perdeu. A saída tem duas camadas: uma chave de idempotência na entrada, que faz cada pedido do cliente gerar uma referência só, e, na saída, uma política para a incerteza que usa o que cada banco oferece.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">A mesma falha, as duas versões</h2>
+  <p class="hint">Escolha o banco e a falha do próximo envio, depois clique em "Cliente envia o pedido". Clicar de novo é o cliente repetindo o mesmo pedido, como acontece quando a resposta se perde no celular. Os dois lados têm o mesmo banco e recebem a mesma falha.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Banco</span>
+    <div class="seg">
+      <button data-bank="Aurora" aria-pressed="true">Aurora · chave e consulta</button>
+      <button data-bank="Cerrado" aria-pressed="false">Cerrado · consulta com 30 s de atraso</button>
+      <button data-bank="Boreal" aria-pressed="false">Boreal · nem chave, nem consulta</button>
+    </div></div>
+  <div><span class="group-label">Falha no próximo envio</span>
+    <div class="seg">
+      <button data-falha="NENHUMA" aria-pressed="true">Nenhuma</button>
+      <button data-falha="PERDE_PEDIDO" aria-pressed="false">Perde o pedido</button>
+      <button data-falha="PERDE_RESPOSTA" aria-pressed="false">Perde a resposta</button>
+    </div></div>
+</div>
+<div class="toolbar">
+  <div><span class="group-label">Ações</span>
+    <div class="seg">
+      <button data-a="envia">Cliente envia o pedido</button>
+      <button data-a="tempo">Passar 30 s</button>
+      <button data-a="resolve">Rodar o resolvedor</button>
+      <button data-a="reset">Recomeçar</button>
+    </div></div>
+  <div><span class="group-label">Cenários prontos</span>
+    <div class="seg">
+      <button data-p="boreal">Resposta perdida no Boreal</button>
+      <button data-p="repete">Cliente repete na Aurora</button>
+      <button data-p="janela">Cerrado: esperar a janela</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: timeout é falha, cada chamada é nova</h3>
+    <p class="state-big" id="b-big"></p>
+    <dl class="kv"><dt>o app mostra</dt><dd id="b-app"></dd><dt>relógio</dt><dd id="b-t"></dd></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3>Depois: chave na entrada, política na saída</h3>
+    <p class="state-big" id="a-big"></p>
+    <dl class="kv"><dt>resposta na chave</dt><dd id="a-app"></dd><dt>relógio</dt><dd id="a-t"></dd></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<div class="verdict" id="verdict" style="margin-top:12px"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: timeout tratado como falha, e cada chamada como uma transferência nova</h2>
+  <p>Quem chama o banco e não recebe resposta não sabe qual destes casos aconteceu: o pedido se perdeu na ida e nada foi executado, ou o banco executou e a resposta se perdeu na volta. O código ingênuo trata os dois como falha e tenta de novo. No segundo caso, o dinheiro sai duas vezes.</p>
+  <p>O mesmo acontece uma camada acima: o app do cliente também tem timeout, e repete o pedido quando a resposta da plataforma se perde. Sem uma chave, a plataforma não tem como saber que é o mesmo pedido, cria outra referência, e nem um banco que deduplica consegue ajudar.</p>
+  <p>A versão "cuidadosa", que consulta antes de reenviar, também falha. A consulta do Cerrado só enxerga uma transferência 30 s depois de executada, e o "não encontrei" que chega logo após o timeout não quer dizer "não executei".</p>
+  <div class="codecol"><span class="file-tag">ANTES · ConectorIngenuo.java</span><pre><code>/** Uma referência nova a cada chamada da API, e o timeout tratado como falha: tenta de novo. */
+<span class="k">public</span> String transferir(String banco, String destino, long centavos) {
+    String referencia = "TRF-" + (++sequencia);
+    PedidoDeTransferencia pedido = <span class="k">new</span> PedidoDeTransferencia(referencia, destino, centavos, Operacao.INSTANTANEA, null);
+    <span class="k">for</span> (int tentativa = 1; ; tentativa++) {
+        <span class="k">try</span> {
+            sim.enviar(banco, pedido);
+            <span class="k">return</span> referencia;
+        } <span class="k">catch</span> (TempoEsgotado e) {
+            <span class="k">if</span> (tentativa == 3) <span class="k">throw</span> e;           <span class="c">// o app mostra "falhou" e o cliente tenta de novo</span>
+        }
+    }
+}
+
+/** A versão "cuidadosa": consulta antes de reenviar, e acredita no "não encontrei". */
+<span class="k">public</span> String transferirConsultando(String banco, String destino, long centavos) {
+    String referencia = "TRF-" + (++sequencia);
+    PedidoDeTransferencia pedido = <span class="k">new</span> PedidoDeTransferencia(referencia, destino, centavos, Operacao.INSTANTANEA, null);
+    <span class="k">try</span> {
+        sim.enviar(banco, pedido);
+    } <span class="k">catch</span> (TempoEsgotado e) {
+        <span class="k">if</span> (sim.consultar(banco, referencia).isEmpty()) {
+            sim.enviar(banco, pedido);             <span class="c">// "não encontrei" logo depois do timeout não quer dizer "não executei"</span>
+        }
+    }
+    <span class="k">return</span> referencia;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Duas camadas de proteção</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 380" role="img" aria-label="O cliente manda uma chave de idempotência. O registro transforma a chave em uma referência única. O conector usa a capacidade de cada banco: Aurora repete com a chave, Cerrado consulta depois da janela, Boreal espera o arquivo.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="20" y="40" width="130" height="80" rx="12" class="box-soft"/>
+  <text x="85" y="70" text-anchor="middle" class="t-title">Cliente</text>
+  <text x="85" y="90" text-anchor="middle" class="t-mono">Idempotency-Key</text><text x="85" y="106" text-anchor="middle" class="t-small">repete quando quiser</text>
+  <rect x="200" y="30" width="170" height="100" rx="14" class="box-accent"/>
+  <text x="285" y="58" text-anchor="middle" class="t-title">Registro de</text><text x="285" y="75" text-anchor="middle" class="t-title">idempotência</text>
+  <text x="285" y="97" text-anchor="middle" class="t-mono">chave → referência</text><text x="285" y="114" text-anchor="middle" class="t-small">recusa 409 e 422</text>
+  <rect x="420" y="30" width="140" height="100" rx="14" class="box-accent"/>
+  <text x="490" y="62" text-anchor="middle" class="t-title">Conector</text>
+  <text x="490" y="84" text-anchor="middle" class="t-small">usa o que o banco</text><text x="490" y="100" text-anchor="middle" class="t-small">oferece</text>
+  <rect x="610" y="10" width="150" height="62" rx="12" class="box-ok"/>
+  <text x="685" y="34" text-anchor="middle" class="t-title">Aurora</text><text x="685" y="54" text-anchor="middle" class="t-small">repete com a chave</text>
+  <rect x="610" y="90" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="685" y="114" text-anchor="middle" class="t-title">Cerrado</text><text x="685" y="134" text-anchor="middle" class="t-small">consulta após a janela</text>
+  <rect x="610" y="170" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="685" y="194" text-anchor="middle" class="t-title">Boreal</text><text x="685" y="214" text-anchor="middle" class="t-small">nem chave, nem consulta</text>
+  <path d="M150 80 H198" class="edge" marker-end="url(#ar)"/>
+  <path d="M370 80 H418" class="edge" marker-end="url(#ar)"/>
+  <path d="M560 60 L608 42" class="edge" marker-end="url(#ar)"/>
+  <path d="M560 90 L608 120" class="edge" marker-end="url(#ar)"/>
+  <path d="M545 130 L610 196" class="edge" marker-end="url(#ar)"/>
+
+  <rect x="200" y="230" width="170" height="80" rx="14" class="box-bad"/>
+  <text x="285" y="260" text-anchor="middle" class="t-title">DESCONHECIDA</text>
+  <text x="285" y="280" text-anchor="middle" class="t-small">não é falha: o cliente</text><text x="285" y="295" text-anchor="middle" class="t-small">vê "em processamento"</text>
+  <rect x="420" y="230" width="150" height="80" rx="14" class="box-soft"/>
+  <text x="495" y="260" text-anchor="middle" class="t-title">Resolvedor</text>
+  <text x="495" y="280" text-anchor="middle" class="t-small">consulta, espera a janela</text><text x="495" y="295" text-anchor="middle" class="t-small">ou o arquivo (exemplo 14)</text>
+  <path d="M470 130 V160 H285 V228" class="edge-dash" marker-end="url(#ar)"/><text x="300" y="175" class="t-small">sem resposta</text>
+  <path d="M370 270 H418" class="edge" marker-end="url(#ar)"/>
+  <text x="20" y="360" class="t-ok">Uma referência por pedido do cliente. Reenvio às cegas só onde o banco deduplica.</text>
+</svg>
+</div><figcaption>A chave do cliente vira uma referência nossa, gerada uma vez e usada em todas as tentativas. Na saída, a falta de resposta vira o estado <code>DESCONHECIDA</code>, e o que fazer com ele depende das capacidades de cada banco.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: a chave na entrada e a política de incerteza na saída</h2>
+  <p>O registro de idempotência guarda, para cada chave, a impressão do pedido (banco, destino e valor), a referência gerada e a resposta dada. A mesma chave com o mesmo pedido devolve a mesma resposta sem falar com o banco. A mesma chave com outro pedido é erro de quem chamou (422), e uma chave cuja primeira requisição ainda não terminou é recusada (409).</p>
+  <p>Num banco de dados, reservar é um <code>INSERT</code> com restrição de unicidade na chave, e por isso é atômico mesmo com duas requisições ao mesmo tempo.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">RegistroDeIdempotencia.java</span><pre><code><span class="k">public</span> Reserva reservar(String chave, String impressao) {
+    Registro r = registros.get(chave);
+    <span class="k">if</span> (r == null) {
+        String referencia = "TRF-" + (registros.size() + 1);    <span class="c">// gerada uma vez, guardada do nosso lado</span>
+        registros.put(chave, <span class="k">new</span> Registro(impressao, referencia, null));
+        <span class="k">return</span> <span class="k">new</span> Reserva.Nova(referencia);
+    }
+    <span class="k">if</span> (!r.impressao().equals(impressao)) {
+        <span class="k">return</span> <span class="k">new</span> Reserva.ChaveReutilizada();
+    }
+    <span class="k">if</span> (r.resposta() == null) {
+        <span class="k">return</span> <span class="k">new</span> Reserva.EmAndamento();
+    }
+    <span class="k">return</span> <span class="k">new</span> Reserva.Repetida(r.resposta());
+}
+
+/** Grava a resposta da chave. Chamado de novo quando uma DESCONHECIDA é resolvida. */
+<span class="k">public</span> <span class="k">void</span> concluir(String chave, Resposta resposta) {
+    registros.computeIfPresent(chave, (k, r) -&gt; <span class="k">new</span> Registro(r.impressao(), r.referencia(), resposta));
+}</code></pre></div><div class="codecol"><span class="file-tag">ServicoDeTransferencias.java</span><pre><code><span class="k">public</span> Resposta transferir(String chave, String banco, String destino, long centavos) {
+    String impressao = banco + "|" + destino + "|" + centavos;      <span class="c">// o que define "o mesmo pedido"</span>
+    <span class="k">return</span> <span class="k">switch</span> (registro.reservar(chave, impressao)) {
+        <span class="k">case</span> Reserva.Nova n -&gt; {
+            PedidoDeTransferencia pedido = <span class="k">new</span> PedidoDeTransferencia(n.referencia(), destino, centavos, Operacao.INSTANTANEA, null);
+            Resposta r = conector.enviar(banco, pedido);
+            registro.concluir(chave, r);
+            <span class="k">if</span> (r.situacao() == Situacao.DESCONHECIDA) {
+                pendentes.add(<span class="k">new</span> Pendente(chave, banco, pedido, conector.agora()));
+            }
+            yield r;
+        }
+        <span class="k">case</span> Reserva.Repetida rep -&gt; rep.resposta();                 <span class="c">// a mesma resposta, sem falar com o banco</span>
+        <span class="k">case</span> Reserva.EmAndamento e -&gt; <span class="k">throw</span> <span class="k">new</span> RequisicaoRecusada(409, "a primeira requisição com esta chave ainda não terminou");
+        <span class="k">case</span> Reserva.ChaveReutilizada c -&gt; <span class="k">throw</span> <span class="k">new</span> RequisicaoRecusada(422, "chave já usada com outro pedido");
+    };
+}
+
+/** Roda de tempos em tempos: tenta resolver cada DESCONHECIDA e atualiza a resposta guardada na chave. */
+<span class="k">public</span> Map&lt;String, Resolucao&gt; resolverPendentes() {
+    Map&lt;String, Resolucao&gt; resultado = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    <span class="k">for</span> (int i = 0; i &lt; pendentes.size(); i++) {
+        Pendente p = pendentes.get(i);
+        Resolucao res = conector.resolver(p.banco(), p.pedido(), p.semRespostaDesde());
+        resultado.put(p.pedido().referencia(), res);
+        <span class="k">switch</span> (res) {
+            <span class="k">case</span> ENCONTRADA, REENVIADA -&gt; {
+                registro.concluir(p.chave(), <span class="k">new</span> Resposta(p.pedido().referencia(), Situacao.ACEITA));
+                pendentes.remove(i--);
+            }
+            <span class="k">case</span> AINDA_DESCONHECIDA -&gt; pendentes.set(i, <span class="k">new</span> Pendente(p.chave(), p.banco(), p.pedido(), conector.agora()));
+            <span class="k">case</span> AGUARDA_JANELA, AGUARDA_ARQUIVO -&gt; { }
+        }
+    }
+    <span class="k">return</span> resultado;
+}</code></pre></div></div>
+  <p>O conector consulta as capacidades do banco antes de decidir. Só repete às cegas onde o banco deduplica pela chave, e manda a própria referência como chave, porque muitos bancos não aceitam a chave do cliente. Sem chave, um timeout vira <code>DESCONHECIDA</code>, e o resolvedor tenta sair desse estado sem pagar duas vezes: consulta, desconfia de um "não encontrei" que chega antes da janela do banco, e só reenvia depois dela.</p>
+  <div class="codecol"><span class="file-tag">ConectorSeguro.java</span><pre><code>/** Envia, e só repete às cegas onde o banco deduplica pela chave. Sem resposta não é recusa. */
+<span class="k">public</span> Resposta enviar(String banco, PedidoDeTransferencia pedido) {
+    <span class="k">boolean</span> aceitaChave = sim.capacidades(banco).aceitaChave();
+    PedidoDeTransferencia comChave = aceitaChave ? pedido.comChave(pedido.referencia()) : pedido;
+    int tentativas = aceitaChave ? 3 : 1;
+    <span class="k">for</span> (int i = 0; i &lt; tentativas; i++) {
+        <span class="k">try</span> {
+            sim.enviar(banco, comChave);
+            <span class="k">return</span> <span class="k">new</span> Resposta(pedido.referencia(), Situacao.ACEITA);
+        } <span class="k">catch</span> (TempoEsgotado e) {
+            <span class="c">// pode ter executado: com chave, repetir é seguro; sem chave, não</span>
+        }
+    }
+    <span class="k">return</span> <span class="k">new</span> Resposta(pedido.referencia(), Situacao.DESCONHECIDA);
+}
+
+/** Tenta tirar uma transferência de DESCONHECIDA. Só reenvia quando o banco já teria como mostrá-la. */
+<span class="k">public</span> Resolucao resolver(String banco, PedidoDeTransferencia pedido, Instant semRespostaDesde) {
+    Capacidades c = sim.capacidades(banco);
+    <span class="k">if</span> (!c.temConsulta()) {
+        <span class="k">return</span> Resolucao.AGUARDA_ARQUIVO;
+    }
+    <span class="k">if</span> (sim.consultar(banco, pedido.referencia()).isPresent()) {
+        <span class="k">return</span> Resolucao.ENCONTRADA;
+    }
+    <span class="k">if</span> (sim.relogio().agora().isBefore(semRespostaDesde.plus(c.atrasoDaConsulta()))) {
+        <span class="k">return</span> Resolucao.AGUARDA_JANELA;
+    }
+    <span class="k">return</span> enviar(banco, pedido).situacao() == Situacao.ACEITA ? Resolucao.REENVIADA : Resolucao.AINDA_DESCONHECIDA;
+}</code></pre></div>
+  <p class="hint">O simulador da trilha ganhou neste exemplo as capacidades de cada banco, a injeção de falhas (perde o pedido ou perde a resposta, programada pelo cenário ou sorteada pela semente) e o registro do que o banco realmente executou, que é como a demo conta o dinheiro que saiu em dobro.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Operações que já são idempotentes</h3><p>Consultar um saldo ou gravar "o estado é X" pode ser repetido sem efeito colateral. A chave é para operações que criam algo ou movem dinheiro.</p></div><div class="note warn"><h3>A chave tem prazo</h3><p>O registro não guarda chaves para sempre. O prazo precisa ser maior do que a janela em que o cliente pode repetir. Se a chave expira antes, a repetição vira um pedido novo.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>O banco sem consulta continua sem resposta até o arquivo do dia seguinte: a técnica só impede que a dúvida vire pagamento duplicado. Ela também não protege efeitos fora da transferência, como um e-mail mandado antes da resposta do banco.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Retry automático em chamadas que movem dinheiro, clientes que repetem quando a rede oscila, ou reclamações de cobrança em dobro que a equipe não consegue reproduzir.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Retry com backoff (exemplo 08 do system-design-learning)</td><td>Decide quando e quantas vezes tentar de novo. Este exemplo decide se pode tentar de novo: sem idempotência do outro lado, a resposta é não.</td></tr>
+    <tr><td>Sistema de pagamentos (exemplo 41 do system-design-learning)</td><td>Lá o provedor aceita a chave e tem consulta. Aqui cada banco oferece uma parte disso, e a política muda conforme o banco.</td></tr>
+    <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>O estado <code>DESCONHECIDA</code> deste exemplo entra naquela máquina como mais um estado, e as respostas da consulta passam pela mesma camada anticorrupção.</td></tr>
+    <tr><td>Ingestão idempotente de arquivos de retorno (exemplo 14)</td><td>É onde as desconhecidas do Boreal se resolvem: o arquivo do dia seguinte diz o que foi executado.</td></tr>
+    <tr><td>Deterministic simulation testing (exemplo 18)</td><td>A tabela do cenário 6 é um começo disso: falhas sorteadas por semente e a contagem de execuções como oráculo.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A chave de idempotência virou prática comum em APIs que movem dinheiro, e os detalhes que o exemplo mostra (impressão do pedido, recusa em andamento, prazo da chave) aparecem nas implementações conhecidas. Do lado dos bancos, o que existe com mais frequência é um identificador ponta a ponta gerado por quem inicia, e não uma chave de idempotência.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Stripe · cabeçalho Idempotency-Key</span><h3>A chave do cliente, com prazo e comparação de parâmetros</h3>
+      <p><b>Problema:</b> integradores repetindo chamadas de cobrança depois de timeouts.</p>
+      <p><b>Escolha:</b> o cliente manda uma chave por operação. O servidor guarda o resultado da primeira execução e devolve o mesmo resultado nas repetições, inclusive quando a primeira deu erro.</p>
+      <p><b>Por quê:</b> o cliente pode repetir sem medo, e a decisão de repetir fica com quem perdeu a resposta.</p>
+      <p><b>Trade-off:</b> as chaves expiram depois de um prazo, e uma repetição com parâmetros diferentes é recusada. Quem integra precisa gerar chaves únicas e guardá-las até ter certeza do resultado.</p></div>
+    <div class="case"><span class="who">IETF · rascunho do cabeçalho Idempotency-Key</span><h3>A padronização do comportamento</h3>
+      <p><b>Problema:</b> cada API inventando a sua semântica de chave.</p>
+      <p><b>Escolha:</b> um rascunho de padrão para o cabeçalho, que descreve respostas para os casos de erro, como a chave reutilizada com outro conteúdo e a requisição original ainda em processamento.</p>
+      <p><b>Por quê:</b> clientes e bibliotecas podem tratar esses casos de forma genérica. Os 422 e 409 do exemplo seguem essa linha.</p>
+      <p><b>Trade-off:</b> ainda é rascunho. Confira a versão atual antes de tratar os códigos como definitivos.</p></div>
+    <div class="case"><span class="who">ISO 20022 e PIX · identificador ponta a ponta</span><h3>A referência de quem inicia, do começo ao fim</h3>
+      <p><b>Problema:</b> rastrear e consultar uma transferência entre várias instituições.</p>
+      <p><b>Escolha:</b> quem inicia gera um identificador único (no ISO 20022, o <code>EndToEndId</code>; no PIX, o identificador fim a fim), que acompanha a transação em todas as mensagens.</p>
+      <p><b>Por quê:</b> é a "referência derivada e guardada do nosso lado" do exemplo: serve para consultar, conciliar e reconhecer uma repetição.</p>
+      <p><b>Trade-off:</b> ter um identificador não garante deduplicação. O que o banco faz ao receber o mesmo identificador duas vezes depende de cada um, e é preciso confirmar com ele.</p></div>
+    <div class="case"><span class="who">AWS · ClientToken</span><h3>Idempotência em APIs que criam recursos</h3>
+      <p><b>Problema:</b> um timeout ao pedir uma máquina nova pode criar duas.</p>
+      <p><b>Escolha:</b> algumas APIs aceitam um token do cliente, e a mesma chamada com o mesmo token não cria um segundo recurso.</p>
+      <p><b>Por quê:</b> o mesmo problema da transferência, com máquinas no lugar do dinheiro.</p>
+      <p><b>Trade-off:</b> nem toda operação aceita token, e o prazo e a comparação de parâmetros variam de uma API para outra.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se uma repetição é segura e se a reserva da chave é atômica. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>INSERT ... ON CONFLICT DO NOTHING</code></td><td>reserva a chave de forma atômica</td><td>—</td><td>consultar e depois inserir: duas requisições simultâneas passam pela consulta e as duas executam</td></tr>
+      <tr><td>SQL</td><td class="param"><code>UNIQUE (cliente_id, chave)</code></td><td>a chave vale dentro do escopo de um cliente</td><td>—</td><td>unicidade só na chave: dois clientes com a mesma chave colidem, e um recebe a resposta do outro</td></tr>
+      <tr><td>Java HttpClient</td><td class="param"><code>connectTimeout</code> × <code>HttpRequest.timeout</code></td><td>tempo para conectar × tempo para a resposta</td><td>sem limite</td><td>tratar os dois iguais: sem conexão o pedido não saiu, e repetir é seguro; sem resposta, ele pode ter sido executado</td></tr>
+      <tr><td>Resilience4j Retry</td><td class="param"><code>maxAttempts</code></td><td>quantas tentativas no total</td><td><code>3</code></td><td>retry ligado por padrão num cliente HTTP que chama um endpoint que move dinheiro</td></tr>
+      <tr><td>Resilience4j Retry</td><td class="param"><code>retryExceptions</code> / <code>ignoreExceptions</code></td><td>quais erros são repetidos</td><td>—</td><td>repetir em timeout de leitura para um banco que não deduplica</td></tr>
+      <tr><td>Registro de idempotência</td><td class="param">prazo de retenção da chave</td><td>até quando uma repetição é reconhecida</td><td>depende da implementação</td><td>prazo menor do que o tempo em que o cliente pode repetir: a repetição vira um pedido novo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">A reserva atômica da chave e os dois tipos de timeout</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">idempotencia.sql · reservar é um INSERT</span>
+<pre><span class="k">CREATE TABLE</span> idempotencia (
+  cliente_id  VARCHAR(40) <span class="k">NOT NULL</span>,
+  chave       VARCHAR(80) <span class="k">NOT NULL</span>,
+  impressao   CHAR(64)    <span class="k">NOT NULL</span>,  <span class="c">-- hash do pedido</span>
+  referencia  VARCHAR(40) <span class="k">NOT NULL</span>,
+  resposta    JSONB,                 <span class="c">-- NULL = em andamento</span>
+  criada_em   <span class="k">TIMESTAMP</span>   <span class="k">NOT NULL</span>,
+  <span class="k">PRIMARY KEY</span> (cliente_id, chave)
+);
+
+<span class="hl"><span class="k">INSERT INTO</span> idempotencia (cliente_id, chave, impressao, referencia, criada_em)
+<span class="k">VALUES</span> (:cliente, :chave, :impressao, :referencia, now())
+<span class="k">ON CONFLICT DO NOTHING</span>;</span>
+<span class="c">-- 1 linha: reserva nova. 0 linhas: leia o registro e compare a impressão.</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ConectorHttp.java · qual timeout foi</span>
+<pre><span class="k">try</span> {
+    <span class="k">return</span> cliente.send(pedido, BodyHandlers.ofString());
+} <span class="k">catch</span> (HttpConnectTimeoutException e) {
+<span class="hl">    <span class="k">return</span> repetir(pedido);        <span class="c">// não conectou: o pedido não saiu</span></span>
+} <span class="k">catch</span> (HttpTimeoutException e) {
+<span class="hl">    <span class="k">return</span> desconhecida(pedido);   <span class="c">// conectou e não respondeu: pode ter executado</span></span>
+}</pre>
+      <p class="hint"><code>HttpConnectTimeoutException</code> é uma subclasse de <code>HttpTimeoutException</code>, por isso vem antes no <code>catch</code>. Só o primeiro caso é seguro para repetir sem chave. O segundo é o "perde a resposta" do simulador.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Desconhecida tem idade, dono e prazo</h3><p>Métrica de quantas transferências estão desconhecidas por banco e há quanto tempo. Passado o prazo do banco, vira um caso para uma pessoa resolver com o banco.</p></div>
+    <div class="note"><h3>A referência em todo log</h3><p>A mesma referência aparece no registro da chave, no pedido ao banco, na consulta e no arquivo de retorno. É ela que liga tudo na hora de investigar.</p></div>
+    <div class="note"><h3>Confirme o que cada banco garante</h3><p>"Aceita chave" e "consulta em quanto tempo" estão no contrato com cada banco, não na intuição de quem programou o conector. Registre as capacidades junto da configuração do banco.</p></div>
+    <div class="note"><h3>O cliente vê "em processamento"</h3><p>Desconhecida não é falha. Mostrar "falhou" faz o cliente repetir por outro canal, e aí nenhuma chave ajuda.</p></div>
+    <div class="note"><h3>Teste com o banco falhando</h3><p>Rode a integração contra um simulador que perde pedidos e respostas, com semente fixa, e conte quantas vezes cada referência foi executada. Mais de uma é falha do teste.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é uma operação idempotente?</summary><p>Uma operação que, executada várias vezes com a mesma entrada, tem o mesmo efeito de uma execução só. Transferir dinheiro não é idempotente por natureza. A chave de idempotência é o que a torna idempotente.</p></details>
+    <details><summary>Por que um timeout não é uma falha?</summary><p>Porque ele não diz em que ponto a comunicação parou. O banco pode ter executado e a resposta ter se perdido. Tratar como falha leva a repetir, e repetir sem idempotência paga duas vezes.</p></details>
+    <details><summary>Quem gera a chave de idempotência?</summary><p>Quem pode repetir: o cliente gera a chave antes da primeira tentativa e reusa a mesma em todas as repetições. A plataforma, por sua vez, gera a referência que manda ao banco.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que guardar junto da chave?</summary><p>A impressão do pedido, para recusar a mesma chave com outro conteúdo; a referência gerada; a resposta dada; e um marcador de "em andamento" para recusar requisições simultâneas.</p></details>
+    <details><summary>Como é a reserva da chave com duas requisições ao mesmo tempo?</summary><p>Atômica: um <code>INSERT</code> com restrição de unicidade. Uma das requisições cria a reserva, e a outra recebe "em andamento". Consultar e depois inserir deixa as duas passarem.</p></details>
+    <details><summary>O banco não aceita chave de idempotência. O que fazer num timeout?</summary><p>Não repetir às cegas. Marcar como desconhecida, consultar pela referência se o banco tiver consulta, respeitando o atraso que ela tem, e só reenviar quando a consulta já teria como mostrar a transferência. Sem consulta, esperar o arquivo de retorno.</p></details>
+    <details><summary>Por quanto tempo guardar a chave?</summary><p>Por mais tempo do que o cliente pode repetir, incluindo retries automáticos e o usuário tentando de novo no dia seguinte. Depois disso, a repetição é tratada como um pedido novo, e é por isso que o prazo precisa ser documentado.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um cliente reclama que pagou duas vezes, e os logs mostram duas referências diferentes. O que houve?</summary>
+      <p>O cliente repetiu o pedido sem chave, ou com uma chave nova a cada tentativa. Para a plataforma, foram dois pedidos.</p>
+      <p class="fu"><b>Follow-up:</b> "Como evitar?" Exigir a chave na API que move dinheiro, documentar que ela deve ser gerada uma vez por intenção de pagamento e recusar requisições sem ela.</p>
+      <p class="pit"><b>Erro comum:</b> deduplicar por valor e destino num intervalo de tempo, o que bloqueia dois pagamentos iguais e legítimos.</p></details>
+    <details><summary>A consulta do banco diz "não encontrado" logo depois do timeout. Pode reenviar?</summary>
+      <p>Ainda não. Muitas consultas refletem a execução com atraso. Reenvie só depois da janela documentada pelo banco, medida a partir do último envio.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o banco não documenta a janela?" Meça, use uma margem conservadora e mantenha a transferência desconhecida até o arquivo do dia seguinte se a dúvida continuar.</p>
+      <p class="pit"><b>Erro comum:</b> reenviar no primeiro "não encontrado".</p></details>
+    <details><summary>Como você mostra a um auditor que nenhuma transferência saiu em dobro?</summary>
+      <p>Com a referência única por pedido e a conciliação contra o extrato: cada referência aparece no máximo uma vez. Nos testes, com um simulador que perde pedidos e respostas e conta as execuções de cada referência.</p>
+      <p class="fu"><b>Follow-up:</b> "E as desconhecidas?" Ficam numa lista com idade e dono até o arquivo de retorno, e nenhuma é reenviada sem consulta.</p>
+      <p class="pit"><b>Erro comum:</b> mostrar só os logs da aplicação, que não dizem o que o banco executou.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=12
+./mvnw -q compile exec:java -Dexec.args=idempotency</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/idempotency/IdempotenciaDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=12</code>.</p>
+  <p class="hint">Cenários: o timeout tratado como falha, o cliente repetindo, a consulta cedo demais, a chave do cliente, a política de cada banco e 30 transferências por banco com falhas sorteadas pela semente. Saída real da demo:</p>
+  <pre class="where">================================================================
+1. Antes: timeout tratado como falha, e o conector tenta de novo
+================================================================
+  Aurora  1ª tentativa: o banco executou e a resposta se perdeu · 2ª: aceita → o banco executou TRF-1 2 vezes (R$ 1.000,00)
+  Boreal  1ª tentativa: o banco executou e a resposta se perdeu · 2ª: aceita → o banco executou TRF-1 2 vezes (R$ 1.000,00)
+  A Aurora deduplica pela chave de idempotência, mas o conector não mandou nenhuma.
+
+============================================================================
+2. Antes: o cliente repete o pedido, e cada chamada é uma transferência nova
+============================================================================
+  app → plataforma: transferir R$ 500,00 → TRF-1 aceita, mas a resposta se perde no 4G do cliente
+  app tenta de novo → TRF-2 aceita
+  o banco executou TRF-1 1 vez e TRF-2 1 vez: o mesmo pedido saiu duas vezes, sem nenhuma falha de rede no banco
+
+====================================================================
+3. Antes, consultando: o "não encontrei" do Cerrado veio cedo demais
+====================================================================
+  envio sem resposta → consulta: não encontrada → reenvia → o banco executou TRF-1 2 vezes
+  A consulta do Cerrado só enxerga uma transferência 30 s depois de executada.
+
+=============================================================
+4. Depois: a chave do cliente vira uma referência, uma vez só
+=============================================================
+  chave cli-7:a1b2, R$ 500,00 → TRF-1 ACEITA
+  a mesma chave e o mesmo pedido → TRF-1 ACEITA, sem falar com o banco (execuções: 1)
+  a mesma chave com R$ 900,00 → HTTP 422: chave já usada com outro pedido
+  duas requisições com a chave cli-7:c3d4 ao mesmo tempo → a primeira: Nova (TRF-2) · a segunda: EmAndamento → HTTP 409
+
+======================================================================
+5. Depois: cada banco com a sua política para o resultado desconhecido
+======================================================================
+
+── Aurora · PERDE_RESPOSTA · aceita chave: repete com a mesma chave 
+  12:00:12  envio → TRF-1 ACEITA
+  o banco executou TRF-1 1 vez
+
+── Cerrado · PERDE_RESPOSTA · consulta com atraso: espera a janela antes de acreditar 
+  12:00:11  envio → TRF-1 DESCONHECIDA
+  12:00:11  o cliente repete com a mesma chave → DESCONHECIDA, nenhum envio novo
+  12:00:12  resolvedor → AGUARDA_JANELA
+  12:00:43  resolvedor → ENCONTRADA
+  resposta guardada na chave agora: ACEITA
+  o banco executou TRF-1 1 vez
+
+── Cerrado · PERDE_PEDIDO · o pedido nem chegou: só reenvia depois da janela 
+  12:00:11  envio → TRF-1 DESCONHECIDA
+  12:00:11  o cliente repete com a mesma chave → DESCONHECIDA, nenhum envio novo
+  12:00:12  resolvedor → AGUARDA_JANELA
+  12:00:44  resolvedor → REENVIADA
+  resposta guardada na chave agora: ACEITA
+  o banco executou TRF-1 1 vez
+
+── Boreal · PERDE_RESPOSTA · sem chave e sem consulta: espera o arquivo 
+  12:00:11  envio → TRF-1 DESCONHECIDA
+  12:00:11  o cliente repete com a mesma chave → DESCONHECIDA, nenhum envio novo
+  12:00:11  resolvedor → AGUARDA_ARQUIVO
+  12:00:41  resolvedor → AGUARDA_ARQUIVO
+  resposta guardada na chave agora: DESCONHECIDA
+  o banco executou TRF-1 1 vez
+
+====================================================================
+6. 30 transferências por banco, 30% de chance de timeout, semente 12
+====================================================================
+  banco    | antes: saiu 2+ vezes  dinheiro a mais    | depois: saiu 2+ vezes depois: ainda desconhecidas
+  Aurora   | 6                     R$ 4.000,00        | 0                     0
+  Boreal   | 6                     R$ 4.000,00        | 0                     7 (o banco executou 6 delas)
+  Cerrado  | 6                     R$ 4.000,00        | 0                     0
+  Antes, os três bancos empatam: a semente sorteia as mesmas falhas, e o conector ingênuo não usa
+  nada que diferencie um banco do outro. Ele tenta 3 vezes sem chave, e o cliente repete se o app mostra falha.
+  Depois: o cliente repete com a mesma chave, e o resolvedor roda 3 vezes, a cada 31 s.
+  As desconhecidas do Boreal não são erro: são as que só o arquivo do dia seguinte resolve (exemplo 14).</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  // Capacidades de cada banco, iguais às do simulador em Java.
+  const CAP = { Aurora: { chave: true, consulta: true, atraso: 0 }, Cerrado: { chave: false, consulta: true, atraso: 30 },
+    Boreal: { chave: false, consulta: false, atraso: 0 } };
+  const VALOR = 500;
+  const hora = t => { const s = 12 * 3600 + t; return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":"); };
+
+  // Um banco simulado por lado: guarda o que executou e o relógio.
+  function novoBanco(nome) {
+    return { nome, cap: CAP[nome], t: 0, execs: [], falha: "NENHUMA",
+      enviar(ref, chave) {
+        this.t += 1;
+        const f = this.falha; this.falha = "NENHUMA";
+        if (f === "PERDE_PEDIDO") { this.t += 10; return false; }
+        const repetida = this.cap.chave && chave && this.execs.some(e => e.chave === chave);
+        if (!repetida) this.execs.push({ ref, chave, t: this.t });
+        if (f === "PERDE_RESPOSTA") { this.t += 10; return false; }
+        return true;
+      },
+      consultar(ref) { this.t += 1; return this.execs.some(e => e.ref === ref && e.t <= this.t - this.cap.atraso); }
+    };
+  }
+
+  let banco = "Aurora", falha = "NENHUMA", A, D;
+  function reset() {
+    A = { b: novoBanco(banco), seq: 0, app: "—", log: [] };
+    D = { b: novoBanco(banco), ref: null, resp: null, pend: null, log: [] };
+  }
+
+  // ConectorIngenuo.transferir: referência nova a cada chamada, 3 tentativas sem chave.
+  function antesEnvia() {
+    const ref = "TRF-" + (++A.seq);
+    for (let i = 1; i <= 3; i++) {
+      const ok = A.b.enviar(ref, null);
+      A.log.push(hora(A.b.t) + "  " + ref + " tentativa " + i + (ok ? ": aceita" : ": sem resposta"));
+      if (ok) { A.app = ref + " aceita"; return; }
+    }
+    A.app = "falhou (o cliente vai tentar de novo)";
+  }
+
+  // ConectorSeguro.enviar: com chave, até 3 tentativas; sem chave, uma.
+  function depoisEnviar() {
+    const tent = D.b.cap.chave ? 3 : 1;
+    for (let i = 1; i <= tent; i++) {
+      const ok = D.b.enviar(D.ref, D.b.cap.chave ? D.ref : null);
+      D.log.push(hora(D.b.t) + "  " + D.ref + " envio" + (D.b.cap.chave ? " com chave" : " sem chave") + (ok ? ": aceita" : ": sem resposta"));
+      if (ok) return true;
+    }
+    return false;
+  }
+  function depoisEnvia() {
+    if (D.ref) { D.log.push(hora(D.b.t) + "  mesma chave → " + D.resp + ", sem falar com o banco"); return; }
+    D.ref = "TRF-1";
+    if (depoisEnviar()) D.resp = "ACEITA";
+    else { D.resp = "DESCONHECIDA"; D.pend = D.b.t; }
+  }
+  // ConectorSeguro.resolver
+  function resolve() {
+    if (!D.pend) { D.log.push(hora(D.b.t) + "  resolvedor: nada pendente"); return; }
+    const c = D.b.cap;
+    let r;
+    if (!c.consulta) r = "AGUARDA_ARQUIVO";
+    else if (D.b.consultar(D.ref)) r = "ENCONTRADA";
+    else if (D.b.t < D.pend + c.atraso) r = "AGUARDA_JANELA";
+    else r = depoisEnviar() ? "REENVIADA" : "AINDA_DESCONHECIDA";
+    if (r === "ENCONTRADA" || r === "REENVIADA") { D.resp = "ACEITA"; D.pend = null; }
+    if (r === "AINDA_DESCONHECIDA") D.pend = D.b.t;
+    D.log.push(hora(D.b.t) + "  resolvedor → " + r);
+  }
+
+  function acao(a) {
+    if (a === "reset") { reset(); return; }
+    if (a === "envia") { A.b.falha = falha; D.b.falha = falha; antesEnvia(); depoisEnvia(); falha = "NENHUMA"; }
+    if (a === "tempo") { A.b.t += 30; D.b.t += 30; A.log.push(hora(A.b.t) + "  (30 s depois)"); D.log.push(hora(D.b.t) + "  (30 s depois)"); }
+    if (a === "resolve") { A.log.push(hora(A.b.t) + "  (antes não tem resolvedor)"); resolve(); }
+  }
+
+  const PRESETS = {
+    boreal: ["Boreal", [["f", "PERDE_RESPOSTA"], ["a", "envia"]]],
+    repete: ["Aurora", [["a", "envia"], ["a", "envia"]]],
+    janela: ["Cerrado", [["f", "PERDE_RESPOSTA"], ["a", "envia"], ["a", "resolve"], ["a", "tempo"], ["a", "resolve"]]]
+  };
+
+  function render() {
+    document.querySelectorAll("[data-bank]").forEach(b => b.setAttribute("aria-pressed", b.dataset.bank === banco));
+    document.querySelectorAll("[data-falha]").forEach(b => b.setAttribute("aria-pressed", b.dataset.falha === falha));
+    const nA = A.b.execs.length, nD = D.b.execs.length;
+    $("b-big").textContent = "o banco executou " + nA + "× · R$ " + (nA * VALOR).toLocaleString("pt-BR") + ",00";
+    $("a-big").textContent = "o banco executou " + nD + "× · R$ " + (nD * VALOR).toLocaleString("pt-BR") + ",00";
+    $("b-app").textContent = A.app; $("a-app").textContent = D.resp || "—";
+    $("b-t").textContent = hora(A.b.t); $("a-t").textContent = hora(D.b.t);
+    $("b-log").textContent = A.log.length ? A.log.join("\n") : "nenhum envio ainda";
+    $("a-log").textContent = D.log.length ? D.log.join("\n") : "nenhum envio ainda";
+    const v = $("verdict");
+    let cls = "", txt = "Escolha uma falha e clique em \"Cliente envia o pedido\".";
+    if (nA > 1) { cls = "bad"; txt = "💥 Antes: o mesmo pedido do cliente saiu " + nA + " vezes. Depois: " + nD + (nD === 1 ? " vez." : " vezes."); }
+    else if (D.resp === "DESCONHECIDA") {
+      cls = ""; txt = D.b.cap.consulta
+        ? "Depois: DESCONHECIDA. O cliente vê \"em processamento\". Rode o resolvedor; antes da janela de " + D.b.cap.atraso + " s, um \"não encontrei\" não vale."
+        : "Depois: DESCONHECIDA até o arquivo do dia seguinte (exemplo 14). O banco executou " + nD + " vez, e nada foi reenviado.";
+    } else if (A.log.length) { cls = "ok"; txt = "✓ Nesta sequência, as duas versões executaram uma vez só. Tente \"Perde a resposta\" ou clique de novo em \"Cliente envia\"."; }
+    v.className = "verdict " + cls; v.textContent = txt;
+  }
+
+  document.querySelectorAll("[data-bank]").forEach(b => b.addEventListener("click", () => { banco = b.dataset.bank; reset(); render(); }));
+  document.querySelectorAll("[data-falha]").forEach(b => b.addEventListener("click", () => { falha = b.dataset.falha; render(); }));
+  document.querySelectorAll("[data-a]").forEach(b => b.addEventListener("click", () => { acao(b.dataset.a); render(); }));
+  document.querySelectorAll("[data-p]").forEach(b => b.addEventListener("click", () => {
+    const [bk, passos] = PRESETS[b.dataset.p];
+    banco = bk; falha = "NENHUMA"; reset();
+    passos.forEach(([k, val]) => k === "f" ? (falha = val) : acao(val));
+    render();
+  }));
+  reset(); render();
+})();
+
+</script>
+</html>
