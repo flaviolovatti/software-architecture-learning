@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Architecture Decision Records · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html" aria-current="page">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 27</span>
+  <h1>Architecture Decision Records</h1>
+  <p class="lede">Decisões de arquitetura viram registros com contexto, alternativas e consequências. Um checador valida o registro a cada mudança, como um teste.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 1 é o registro como wiki, sem nada checado. A cena 2 roda a governança. A cena 3 mostra o registro corrigido.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">Antes: as decisões numa wiki, sem nenhuma checagem</button><button data-s="1" aria-pressed="false">Depois: a governança checa o registro a cada mudança</button><button data-s="2" aria-pressed="false">Corrigido: cada violação virou uma correção no próprio registro</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  registros: 9 (aceitas: 4, substituídas: 4, propostas: 1)
+  a wiki aceita tudo: o registro 4 aponta para o 99, que não existe, e ninguém percebe.
+  o ciclo entre 5 e 6 só aparece quando alguém tenta seguir a cadeia à mão.</pre><pre class="where" data-p="1" style="display:none">  violações encontradas: 6
+    · decisão 3 · R4 · substituída por uma decisão ainda proposta, não aceita: 7
+    · decisão 4 · R2 · substituída por um registro que não existe
+    · decisão 5 · R3 · a cadeia de substituições volta para ela mesma
+    · decisão 6 · R3 · a cadeia de substituições volta para ela mesma
+    · decisão 8 · R5 · menos de duas alternativas comparadas
+    · decisão 9 · R1 · aceita sem atributo de qualidade declarado</pre><pre class="where" data-p="2" style="display:none">  violações depois da correção: 0</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">DEPOIS · after/Decisao.java</span><pre><code>package softwarearchitecture.architecture.adr.after;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/** Um registro de decisão de arquitetura. O número é a identidade; a substituição aponta para outro registro. */
+public record Decisao(int numero, String titulo, Estado estado, Optional&lt;Integer&gt; substituidaPor,
+                      Set&lt;String&gt; atributosDeQualidade, List&lt;String&gt; alternativas, String consequencias) {
+
+    public enum Estado { PROPOSTA, ACEITA, SUBSTITUIDA, REJEITADA }
+}
+</code></pre></div>
+<div class="codecol"><span class="file-tag">DEPOIS · after/Governanca.java</span><pre><code>public final class Governanca {
+
+    private Governanca() {
+    }
+
+    public static List&lt;Violacao&gt; verificar(List&lt;Decisao&gt; decisoes) {
+        Map&lt;Integer, Decisao&gt; porNumero = decisoes.stream().collect(Collectors.toMap(Decisao::numero, Function.identity()));
+        List&lt;Violacao&gt; out = new ArrayList&lt;&gt;();
+        for (Decisao d : decisoes) {
+            if (d.estado() == Decisao.Estado.ACEITA &amp;&amp; d.atributosDeQualidade().isEmpty()) {
+                out.add(new Violacao(d.numero(), "R1", "aceita sem atributo de qualidade declarado"));
+            }
+            if (d.estado() == Decisao.Estado.SUBSTITUIDA) {
+                Optional&lt;Integer&gt; alvo = d.substituidaPor();
+                if (alvo.isEmpty() || !porNumero.containsKey(alvo.get())) {
+                    out.add(new Violacao(d.numero(), "R2", "substituída por um registro que não existe"));
+                } else {
+                    Decisao sucessora = porNumero.get(alvo.get());
+                    if (d.estado() == Decisao.Estado.SUBSTITUIDA &amp;&amp; sucessora.estado() == Decisao.Estado.PROPOSTA) {
+                        out.add(new Violacao(d.numero(), "R4", "substituída por uma decisão ainda proposta, não aceita: " + sucessora.numero()));
+                    }
+                    if (temCiclo(d.numero(), porNumero)) {
+                        out.add(new Violacao(d.numero(), "R3", "a cadeia de substituições volta para ela mesma"));
+                    }
+                }
+            }
+            if (d.alternativas().size() &lt; 2) {
+                out.add(new Violacao(d.numero(), "R5", "menos de duas alternativas comparadas"));
+            }
+        }
+        return out;
+    }
+
+    private static boolean temCiclo(int inicio, Map&lt;Integer, Decisao&gt; porNumero) {
+        Set&lt;Integer&gt; visitados = new HashSet&lt;&gt;();
+        Optional&lt;Integer&gt; atual = Optional.of(inicio);
+        while (atual.isPresent()) {
+            if (!visitados.add(atual.get())) return true;
+            Decisao d = porNumero.get(atual.get());
+            if (d == null || d.substituidaPor().isEmpty()) return false;
+            atual = d.substituidaPor();
+        }
+        return false;
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>O checador verifica forma e consistência, não a qualidade da decisão. Um registro bem formado pode estar errado. As regras R1 e R5 são heurísticas: exigem que haja atributos e alternativas, não que a justificativa seja boa. O valor está em tornar a lacuna visível antes de a decisão ser esquecida.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Qual é a diferença entre substituir uma decisão e rejeitá-la?</li><li>Quais decisões merecem um ADR, e quais não merecem?</li><li>Como você evitaria que a governança de ADRs vire burocracia que o time contorna?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>architecture/adr/AdrDemo.java</li><li>architecture/adr/after/Decisao.java</li><li>architecture/adr/after/Governanca.java</li><li>architecture/adr/after/Violacao.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>

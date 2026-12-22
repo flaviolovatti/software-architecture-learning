@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modelo C4 verificado contra o código · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html" aria-current="page">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 28</span>
+  <h1>Modelo C4 verificado contra o código</h1>
+  <p class="lede">O diagrama de contêineres diz o que deveria acontecer. Esta verificação lê as referências reais das classes por reflexão e confere se o código bate com o modelo.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 2 mostra o código antes, com a dependência que o modelo proíbe. A cena 3 mostra o código depois, com o evento.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">O modelo C4: contêineres e relações, como o time desenhou</button><button data-s="1" aria-pressed="false">O código antes: o serviço de pedidos conhece a contabilidade</button><button data-s="2" aria-pressed="false">O código depois: pedidos publica um evento, e a contabilidade reage</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  contêiner Pedidos        pacote pedidos
+  contêiner Pagamentos     pacote pagamentos
+  contêiner Contabilidade  pacote contabilidade
+  relação Pedidos → Pagamentos (SINCRONA)
+  relação Pedidos → Contabilidade (EVENTO)
+  o diagrama diz o que deveria acontecer. A verificação diz o que acontece.</pre><pre class="where" data-p="1" style="display:none">  pedidos referencia, no código: [contabilidade, pagamentos]
+    · violação: Pedidos → Contabilidade: modelo diz EVENTO, mas o código conhece o destino</pre><pre class="where" data-p="2" style="display:none">  pedidos referencia, no código: [pagamentos]
+    · modelo e código batem
+  contabilidade e pagamentos, lidos do código: [] / []</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">ANTES · before/pedidos/ServicoDePedidos.java</span><pre><code>package softwarearchitecture.architecture.c4.before.pedidos;
+
+import softwarearchitecture.architecture.c4.after.pagamentos.ProcessadorDePagamentos;
+import softwarearchitecture.architecture.c4.before.contabilidade.Livro;
+
+/** Antes: pedidos cobra de forma síncrona e também conhece a contabilidade, e lança direto nela. */
+public final class ServicoDePedidos {
+
+    private final ProcessadorDePagamentos pagamentos;
+    private final Livro livro;
+
+    public ServicoDePedidos(ProcessadorDePagamentos pagamentos, Livro livro) {
+        this.pagamentos = pagamentos;
+        this.livro = livro;
+    }
+
+    public void concluir(String pedido, long centavos) {
+        pagamentos.cobrar(pedido, centavos);
+        livro.lancar(pedido, centavos);
+    }
+}
+</code></pre></div>
+<div class="codecol"><span class="file-tag">DEPOIS · after/pedidos/ServicoDePedidos.java</span><pre><code>package softwarearchitecture.architecture.c4.after.pedidos;
+
+import softwarearchitecture.architecture.c4.after.pagamentos.ProcessadorDePagamentos;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Pedidos cobra de forma síncrona, porque o modelo diz que é assim, e publica o evento de pedido concluído.
+ * Quem quiser reagir se inscreve. A contabilidade não é conhecida aqui.
+ */
+public final class ServicoDePedidos {
+
+    private final ProcessadorDePagamentos pagamentos;
+    private final List&lt;Consumer&lt;String&gt;&gt; inscritos = new ArrayList&lt;&gt;();
+
+    public ServicoDePedidos(ProcessadorDePagamentos pagamentos) {
+        this.pagamentos = pagamentos;
+    }
+
+    public void inscrever(Consumer&lt;String&gt; ouvinte) {
+        inscritos.add(ouvinte);
+    }
+
+    public void concluir(String pedido, long centavos) {
+        pagamentos.cobrar(pedido, centavos);
+        inscritos.forEach(o -&gt; o.accept(pedido + ":" + centavos));
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>O verificador enxerga tipos de campos, parâmetros, construtores e retornos. Ele não enxerga chamadas dinâmicas, reflexão em tempo de execução nem dependências definidas por configuração. Serve para barrar a dependência direta que o modelo proibiu. Não prova que o modelo está completo. E tratar cada contêiner como um pacote é uma simplificação da demo. No C4, um contêiner é uma unidade que roda separada (uma aplicação, um serviço, um banco). Pacotes no mesmo processo ficam mais perto do nível de componentes, e num sistema real a verificação de contêineres olharia chamadas de rede, filas e contratos, não imports.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Por que um diagrama C4 sem verificação tende a divergir do código?</li><li>Quais dependências são invisíveis para uma verificação estática como esta?</li><li>Quando uma relação deve ser síncrona, e quando deve ser um evento?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>architecture/c4/C4Demo.java</li><li>architecture/c4/Modelo.java</li><li>architecture/c4/Verificador.java</li><li>architecture/c4/after/contabilidade/Livro.java</li><li>architecture/c4/after/pagamentos/ProcessadorDePagamentos.java</li><li>architecture/c4/after/pedidos/ServicoDePedidos.java</li><li>architecture/c4/before/contabilidade/Livro.java</li><li>architecture/c4/before/pedidos/ServicoDePedidos.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>
