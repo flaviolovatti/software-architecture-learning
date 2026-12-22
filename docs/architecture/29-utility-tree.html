@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Utility tree e ATAM · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html" aria-current="page">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 29</span>
+  <h1>Utility tree e ATAM</h1>
+  <p class="lede">Transformar 'o sistema precisa ser rápido' em cenários com importância e dificuldade, pontuar as candidatas e descobrir em que peso a escolha muda.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 3 mostra a sensibilidade aos pesos: a faixa de peso em que cada atributo muda a vencedora. A cena 4 mostra os riscos e as forças de cada candidata.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">A árvore de utilidade: atributo, cenário, importância e dificuldade</button><button data-s="1" aria-pressed="false">Pontuação com os pesos da árvore</button><button data-s="2" aria-pressed="false">Sensibilidade aos pesos: com que peso a vencedora muda</button><button data-s="3" aria-pressed="false">Riscos e tradeoffs: onde a arquitetura precisa de mais atenção</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  A1 Desempenho     cobrar 10 mil assinaturas em até 5 minutos · importância 5 · dificuldade 3
+  A2 Disponibilidade falha de um banco parceiro não para as outras cobranças · importância 5 · dificuldade 4
+  A3 Custo          infraestrutura abaixo de R$ 8 mil por mês · importância 3 · dificuldade 2
+  A4 Mudabilidade   novo meio de pagamento entra em duas semanas · importância 4 · dificuldade 3
+  'rápido' não é cenário. 'cobrar 10 mil assinaturas em até 5 minutos' é.</pre><pre class="where" data-p="1" style="display:none">  Microserviços por domínio    pontuação 71
+  Monolito modular com fila    pontuação 68
+  Monolito simples             pontuação 52
+  vencedora com os pesos atuais: Microserviços por domínio</pre><pre class="where" data-p="2" style="display:none">  vencedora com os pesos atuais: Microserviços por domínio
+  A1 Desempenho     peso atual 5
+       não muda a vencedora em nenhum peso de 0 a 10
+  A2 Disponibilidade peso atual 5
+       peso 0 a 2 → Monolito modular com fila
+  A3 Custo          peso atual 3
+       peso 5 a 10 → Monolito modular com fila
+  A4 Mudabilidade   peso atual 4
+       peso 0 a 1 → Monolito modular com fila
+  a discussão com o time passa a ser sobre esses pesos, não sobre a arquitetura em abstrato.
+  isto é análise de sensibilidade da pontuação. No ATAM, ponto de sensibilidade é uma decisão de arquitetura,
+  como a fila entre a cobrança e o banco, que muda a resposta de um atributo: aqui, a disponibilidade.</pre><pre class="where" data-p="3" style="display:none">  A2 Disponibilidade risco 20 (importância 5 × dificuldade 4)
+  A1 Desempenho     risco 15 (importância 5 × dificuldade 3)
+  A4 Mudabilidade   risco 12 (importância 4 × dificuldade 3)
+  A3 Custo          risco  6 (importância 3 × dificuldade 2)
+  Monolito simples             forte em Custo · fraca em Disponibilidade
+  Monolito modular com fila    notas iguais em todos os atributos: a árvore não a diferencia
+  Microserviços por domínio    forte em Disponibilidade, Mudabilidade · fraca em Custo</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">DEPOIS · after/Avaliacao.java</span><pre><code>public final class Avaliacao {
+
+    private final List&lt;Atributo&gt; arvore;
+    private final List&lt;Candidata&gt; candidatas;
+
+    public Avaliacao(List&lt;Atributo&gt; arvore, List&lt;Candidata&gt; candidatas) {
+        this.arvore = arvore;
+        this.candidatas = candidatas;
+    }
+
+    public int pontuacao(Candidata c, Map&lt;String, Integer&gt; pesos) {
+        return arvore.stream().mapToInt(a -&gt; pesos.get(a.id()) * c.notas().get(a.id())).sum();
+    }
+
+    public Candidata vencedora(Map&lt;String, Integer&gt; pesos) {
+        return candidatas.stream().max(Comparator.comparingInt((ToIntFunction&lt;Candidata&gt;) c -&gt; pontuacao(c, pesos))).orElseThrow();
+    }
+
+    public Map&lt;String, Integer&gt; pesosDaArvore() {
+        return arvore.stream().collect(java.util.stream.Collectors.toMap(Atributo::id, Atributo::importancia));
+    }
+
+    /**
+     * Varre o peso de um atributo de 0 a 10 e devolve as faixas em que a vencedora muda, como "peso 5 a 10 → X".
+     * Mostra a direção em que a escolha muda, que é o que o time precisa discutir.
+     */
+    public java.util.List&lt;String&gt; faixasDeVirada(String id, Map&lt;String, Integer&gt; pesosBase) {
+        Candidata base = vencedora(pesosBase);
+        java.util.List&lt;String&gt; out = new java.util.ArrayList&lt;&gt;();
+        int inicio = -1;
+        String nome = null;
+        for (int p = 0; p &lt;= 11; p++) {
+            String v = null;
+            if (p &lt;= 10) {
+                Map&lt;String, Integer&gt; teste = new java.util.HashMap&lt;&gt;(pesosBase);
+                teste.put(id, p);
+                String vencedora = vencedora(teste).nome();
+                if (!vencedora.equals(base.nome())) v = vencedora;
+            }
+            if (v != null &amp;&amp; v.equals(nome)) continue;
+            if (nome != null) {
+                int ultimo = p - 1;
+                out.add((inicio == ultimo ? "peso " + inicio : "peso " + inicio + " a " + ultimo) + " → " + nome);
+            }
+            inicio = p;
+            nome = v;
+        }
+        return out;
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>Os pesos e as notas são julgamento do time. A ferramenta torna a discussão explícita, mas não decide por ninguém. A sensibilidade aos pesos mostra quão frágil é a escolha: ela não diz qual é a arquitetura certa. Ela também não é o ponto de sensibilidade do ATAM: lá, o termo nomeia uma decisão de arquitetura que afeta a resposta de um atributo (a fila entre a cobrança e o banco afeta a disponibilidade), e o ponto de tradeoff é a decisão que afeta vários atributos ao mesmo tempo. A pontuação ponderada, por sua vez, é um apoio à decisão que a demo acrescenta. O ATAM prioriza a árvore com pares de importância e dificuldade, sem somar notas. A demo tem uma candidata com notas iguais em tudo, o que mostra que a árvore pode simplesmente não diferenciá-la.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Qual é a diferença entre um atributo de qualidade e um cenário, e por que a árvore exige o cenário?</li><li>Qual é a diferença entre um ponto de sensibilidade do ATAM e a sensibilidade da pontuação aos pesos, e como você usaria cada um numa reunião de decisão?</li><li>Como você evitaria que a pontuação vire uma justificativa para uma decisão já tomada?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>architecture/utilitytree/UtilityTreeDemo.java</li><li>architecture/utilitytree/after/Atributo.java</li><li>architecture/utilitytree/after/Avaliacao.java</li><li>architecture/utilitytree/after/Candidata.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Event storming · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html" aria-current="page">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 30</span>
+  <h1>Event storming</h1>
+  <p class="lede">Eventos, comandos, agregados e políticas desenhados numa sala. A análise encontra os pontos quentes deixados em aberto e sugere onde caem as fronteiras.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 2 mostra os pontos quentes do mapa da sala. A cena 3 mostra o mapa depois da correção, com os contextos sugeridos.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">O mapa da sala: eventos, comandos, agregados, políticas e um sistema externo</button><button data-s="1" aria-pressed="false">Pontos quentes: o que a sala deixou em aberto</button><button data-s="2" aria-pressed="false">Corrigido na própria sala: cada ponto quente vira um desenho novo</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  eventos: PedidoFeito, PagamentoAprovado, EntregaAtrasada · comandos: ReservarEstoque, CobrarPedido, CancelarPedido
+  agregados: Pedido, Estoque, Pagamento · sistema externo: Gateway de pagamento
+  a sala terminou com o mapa desenhado. Os problemas só aparecem quando alguém confere as setas.
+  contextos antes da análise: 2</pre><pre class="where" data-p="1" style="display:none">    · evento órfão: EntregaAtrasada não tem agregado ou sistema que o emita
+    · dono ambíguo: CancelarPedido é tratado por [Pedido, Pagamento]
+  EntregaAtrasada não tem produtor: alguém vai reagir a um evento que nunca acontece.
+  CancelarPedido tem dois donos: quem cancela o pedido, e quem estorna o pagamento?
+  contextos sugeridos: [[Pagamento], [Pedido, Estoque]]</pre><pre class="where" data-p="2" style="display:none">  pontos quentes depois da correção: 0
+  contextos sugeridos: [[Entrega], [Pagamento], [Pedido, Estoque]]
+  Pedido e Estoque ficam juntos porque a reserva é síncrona. Pagamento, Entrega e o cancelamento se falam por evento, então ficam separados.</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">DEPOIS · after/Mapa.java</span><pre><code>public final class Mapa {
+
+    public enum Tipo { EVENTO, COMANDO, AGREGADO, POLITICA, EXTERNO }
+
+    public record Post(Tipo tipo, String nome) {
+    }
+
+    public record Politica(String nome, boolean sincrona) {
+    }
+
+    public record Achado(String tipo, String detalhe) {
+    }
+
+    private final Map&lt;String, Post&gt; posts = new HashMap&lt;&gt;();
+    private final Map&lt;String, String&gt; emitidoPor = new HashMap&lt;&gt;();   // evento → agregado/externo que o emite
+    private final Map&lt;String, String&gt; disparaPolitica = new HashMap&lt;&gt;();   // evento → política
+    private final Map&lt;String, Politica&gt; politicas = new HashMap&lt;&gt;();
+    private final Map&lt;String, String&gt; politicaChama = new HashMap&lt;&gt;();   // política → comando
+    private final Map&lt;String, Set&lt;String&gt;&gt; comandoTratadoPor = new HashMap&lt;&gt;();   // comando → agregados
+
+    public void adicionar(Tipo tipo, String nome) {
+        posts.put(nome, new Post(tipo, nome));
+    }
+
+    public void emite(String produtor, String evento) {
+        emitidoPor.put(evento, produtor);
+    }
+
+    public void dispara(String evento, String politica) {
+        disparaPolitica.put(evento, politica);
+    }
+
+    public void politica(String nome, boolean sincrona) {
+        adicionar(Tipo.POLITICA, nome);
+        politicas.put(nome, new Politica(nome, sincrona));
+    }
+
+    public void chama(String politica, String comando) {
+        politicaChama.put(politica, comando);
+    }
+
+    public void tratadoPor(String comando, String agregado) {
+        comandoTratadoPor.computeIfAbsent(comando, k -&gt; new LinkedHashSet&lt;&gt;()).add(agregado);
+    }
+
+    /** Eventos sem produtor, comandos sem dono ou com dono ambíguo: os pontos quentes da sessão. */
+    public List&lt;Achado&gt; pontosQuentes() {
+        List&lt;Achado&gt; out = new ArrayList&lt;&gt;();
+        for (Post p : posts.values()) {
+            if (p.tipo() == Tipo.EVENTO &amp;&amp; !emitidoPor.containsKey(p.nome())) {
+                out.add(new Achado("evento órfão", p.nome() + " não tem agregado ou sistema que o emita"));
+            }
+            if (p.tipo() == Tipo.COMANDO) {
+                Set&lt;String&gt; donos = comandoTratadoPor.getOrDefault(p.nome(), Set.of());
+                if (donos.isEmpty()) out.add(new Achado("comando sem dono", p.nome() + " não é tratado por nenhum agregado"));
+                if (donos.size() &gt; 1) out.add(new Achado("dono ambíguo", p.nome() + " é tratado por " + donos));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Sugere contextos: agregados ligados por uma política síncrona ficam no mesmo contexto, porque a conversa é
+     * na mesma transação. Ligados por evento, vão para contextos diferentes.
+     */
+    public List&lt;Set&lt;String&gt;&gt; contextosSugeridos() {
+        Map&lt;String, String&gt; pai = new HashMap&lt;&gt;();
+        for (Post p : posts.values()) if (p.tipo() == Tipo.AGREGADO) pai.put(p.nome(), p.nome());
+        for (Politica pol : politicas.values()) {
+            if (!pol.sincrona()) continue;
+            String evento = disparaPolitica.entrySet().stream().filter(e -&gt; e.getValue().equals(pol.nome())).map(Map.Entry::getKey).findFirst().orElse(null);
+            String produtor = evento == null ? null : emitidoPor.get(evento);
+            String comando = politicaChama.get(pol.nome());
+            String consumidor = comando == null ? null : comandoTratadoPor.getOrDefault(comando, Set.of()).stream().findFirst().orElse(null);
+            if (produtor != null &amp;&amp; consumidor != null &amp;&amp; pai.containsKey(produtor) &amp;&amp; pai.containsKey(consumidor)) {
+                pai.put(find(pai, produtor), find(pai, consumidor));
+            }
+        }
+        Map&lt;String, Set&lt;String&gt;&gt; grupos = new HashMap&lt;&gt;();
+        for (String agregado : pai.keySet()) grupos.computeIfAbsent(find(pai, agregado), k -&gt; new LinkedHashSet&lt;&gt;()).add(agregado);
+        return new ArrayList&lt;&gt;(grupos.values());
+    }
+
+    private static String find(Map&lt;String, String&gt; pai, String x) {
+        while (!pai.get(x).equals(x)) x = pai.get(x);
+        return x;
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>A sugestão de contextos é uma heurística: sincronia une e evento separa. Ela não considera a linguagem ubíqua, a equipe disponível nem a maturidade do negócio. O mapa é só tão bom quanto a sala que o desenhou, e o principal ganho costuma ser a conversa que a sala faz para chegar nele.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Por que uma política síncrona sugere que dois agregados ficam no mesmo contexto?</li><li>Quais sinais indicam que um comando tem dois donos de verdade, e não apenas um desenho mal feito?</li><li>Como o event storming se relaciona com a arquitetura orientada a eventos do exemplo 20?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>architecture/eventstorming/EventStormingDemo.java</li><li>architecture/eventstorming/after/Mapa.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>
