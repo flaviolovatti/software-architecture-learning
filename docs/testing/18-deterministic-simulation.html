@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Deterministic simulation testing · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 10px; white-space: pre-line; }
+.sementes { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; }
+.sementes button { aspect-ratio: 1; padding: 0; border-radius: 3px; font: .5rem var(--font-mono); min-width: 0; border: 1px solid; }
+.sementes .ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.sementes .bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); font-weight: 700; }
+.sementes .sel { outline: 2px solid var(--fg); outline-offset: 1px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 10px 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .sementes { grid-template-columns: repeat(10, minmax(0, 1fr)); } .sementes button { font-size: .62rem; } }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html" aria-current="page">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 18</span>
+  <h1>Deterministic simulation testing</h1>
+  <p class="lede">Testes de exemplo cobrem os caminhos que alguém pensou em cobrir. Os defeitos de sistemas distribuídos costumam morar numa combinação que ninguém pensou: o pedido se perde, o reenvio é executado e perde a resposta, e o job seguinte roda 5 segundos depois. Na simulação determinística, uma semente decide a carga, o tempo e as falhas; milhares de sementes procuram a combinação, e a que quebra reproduz a execução inteira, linha por linha.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">200 sementes contra o serviço do exemplo 12</h2>
+  <p class="hint">Cada quadrado é uma semente: uma execução inteira, com carga, relógio e falhas sorteados por ela. Troque para a regressão e clique numa semente vermelha para ver a história da transferência que quebrou. Rode a mesma semente de novo: o rastro é o mesmo.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Versão do serviço</span>
+    <div class="seg"><button data-v="12" aria-pressed="false">Exemplo 12</button><button data-v="reg" aria-pressed="true">Com a linha a menos</button></div></div>
+  <div><span class="group-label">Chance de perder cada envio</span>
+    <div class="seg"><button data-ch="-1" aria-pressed="true">Sorteada pela semente</button><button data-ch="0.05" aria-pressed="false">5%</button><button data-ch="0.2" aria-pressed="false">20%</button><button data-ch="0.5" aria-pressed="false">50%</button></div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>As sementes</h3>
+    <p class="state-big" id="resumo"></p>
+    <div class="sementes" id="sementes"></div>
+    <dl class="kv" id="kv"></dl></div>
+  <div class="card"><h3 id="t-titulo">Uma semente</h3>
+    <p class="state-big" id="t-big"></p>
+    <div class="seg" style="margin-bottom:10px"><button id="b-culpada" aria-pressed="true">Só a transferência que quebrou</button><button id="b-tudo" aria-pressed="false">O rastro inteiro</button><button id="b-denovo">Rodar a semente de novo</button></div>
+    <pre class="log" id="t-log"></pre></div>
+</div>
+<div class="verdict" id="verdict"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: bons testes, escolhidos a dedo</h2>
+  <p>O serviço de transferências do exemplo 12 tem seis testes de exemplo, um para cada caminho que importa: a resposta perdida que a consulta encontra, o pedido perdido que é reenviado depois da janela, a consulta cedo demais que não reenvia, o banco com chave, o banco sem consulta, o cliente que repete a chave. Cada teste programa as falhas que quer, na ordem que quer.</p>
+  <div class="codecol"><span class="file-tag">ANTES · TestesDeExemplo.java</span><pre><code><span class="k">public</span> <span class="k">static</span> Map&lt;String, Boolean&gt; rodar(Function&lt;SimuladorDeBancos, Transferencias&gt; fabrica) {
+    Map&lt;String, Boolean&gt; r = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    r.put("Cerrado perde a resposta: a consulta encontra", caso(fabrica, s -&gt; {
+        s.sim().programarFalhas(Falha.PERDE_RESPOSTA);
+        <span class="k">boolean</span> desconhecida = s.api().transferir("k-1", "Cerrado", "d-1", 10_000).situacao() == Situacao.DESCONHECIDA;
+        s.sim().relogio().avancar(Duration.ofSeconds(31));
+        <span class="k">return</span> desconhecida &amp;&amp; s.api().resolverPendentes().get("TRF-1") == Resolucao.ENCONTRADA &amp;&amp; s.sim().execucoesDe("Cerrado", "TRF-1") == 1;
+    }));
+    r.put("Cerrado perde o pedido: reenvia depois da janela", caso(fabrica, s -&gt; {
+        s.sim().programarFalhas(Falha.PERDE_PEDIDO);
+        s.api().transferir("k-1", "Cerrado", "d-1", 10_000);
+        s.sim().relogio().avancar(Duration.ofSeconds(31));
+        <span class="k">return</span> s.api().resolverPendentes().get("TRF-1") == Resolucao.REENVIADA &amp;&amp; s.sim().execucoesDe("Cerrado", "TRF-1") == 1;
+    }));
+    r.put("Cerrado: consultar cedo demais não reenvia", caso(fabrica, s -&gt; {
+        s.sim().programarFalhas(Falha.PERDE_PEDIDO);
+        s.api().transferir("k-1", "Cerrado", "d-1", 10_000);
+        s.sim().relogio().avancar(Duration.ofSeconds(5));
+        <span class="k">return</span> s.api().resolverPendentes().get("TRF-1") == Resolucao.AGUARDA_JANELA &amp;&amp; s.sim().execucoesDe("Cerrado", "TRF-1") == 0;
+    }));
+    r.put("Aurora com chave: repetir é seguro", caso(fabrica, s -&gt; {
+        s.sim().programarFalhas(Falha.PERDE_RESPOSTA, Falha.PERDE_RESPOSTA);
+        <span class="k">return</span> s.api().transferir("k-1", "Aurora", "d-1", 10_000).situacao() == Situacao.ACEITA &amp;&amp; s.sim().execucoesDe("Aurora", "TRF-1") == 1;
+    }));
+    r.put("Boreal sem consulta: espera o arquivo", caso(fabrica, s -&gt; {
+        s.sim().programarFalhas(Falha.PERDE_RESPOSTA);
+        s.api().transferir("k-1", "Boreal", "d-1", 10_000);
+        <span class="k">return</span> s.api().resolverPendentes().get("TRF-1") == Resolucao.AGUARDA_ARQUIVO &amp;&amp; s.sim().execucoesDe("Boreal", "TRF-1") == 1;
+    }));
+    r.put("o cliente repete a chave: mesma resposta, sem banco", caso(fabrica, s -&gt; {
+        s.api().transferir("k-1", "Aurora", "d-1", 10_000);
+        s.api().transferir("k-1", "Aurora", "d-1", 10_000);
+        <span class="k">return</span> s.sim().execucoesDe("Aurora", "TRF-1") == 1;
+    }));
+    <span class="k">return</span> r;
+}</code></pre></div>
+  <p>Agora, uma refatoração que parece inofensiva: "enquanto não resolve, nada muda". A linha que reiniciava a janela depois de um reenvio sem resposta some. Os seis testes continuam verdes.</p>
+  <div class="codecol"><span class="file-tag">ComRegressao.java · a única diferença para o exemplo 12</span><pre><code><span class="k">switch</span> (res) {
+    <span class="k">case</span> ENCONTRADA, REENVIADA -&gt; {
+        registro.concluir(p.chave(), <span class="k">new</span> Resposta(p.pedido().referencia(), Situacao.ACEITA));
+        pendentes.remove(i--);
+    }
+    <span class="k">case</span> AINDA_DESCONHECIDA, AGUARDA_JANELA, AGUARDA_ARQUIVO -&gt; { }    <span class="c">// enquanto não resolve, nada muda</span>
+}</code></pre></div>
+  <ul>
+    <li><b>Os testes não estavam errados.</b> Cada um testa o que diz. Nenhum combina duas perdas seguidas com um job rodando antes de a consulta mostrar o reenvio, porque ninguém pensou nesse caminho.</li>
+    <li><b>Teste com falhas aleatórias e sem semente não resolve.</b> Ele acha o defeito uma vez em cem execuções, ninguém consegue reproduzir, e o teste ganha a fama de instável.</li>
+    <li><b>Teste com threads e relógio real também não.</b> A ordem muda a cada execução, e o defeito que depende da ordem aparece e some.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Uma semente decide tudo</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 300" role="img" aria-label="Uma semente alimenta um único gerador de números. Dele saem a carga (transferências, bancos, valores e repetições do cliente), o tempo (quando o relógio anda e quando o job de pendentes roda) e as falhas (quais envios perdem o pedido ou a resposta). O serviço de verdade roda em cima do simulador de bancos, com relógio injetado e sem threads. Depois de cada passo, as invariantes são verificadas. Uma falha devolve a semente e o rastro, e a semente reproduz a execução inteira.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="10" y="110" width="120" height="60" rx="12" class="box-accent"/>
+  <text x="70" y="136" text-anchor="middle" class="t-title">Semente</text><text x="70" y="155" text-anchor="middle" class="t-small">um Random só</text>
+  <rect x="190" y="20" width="200" height="56" rx="12" class="box-soft"/><text x="290" y="43" text-anchor="middle" class="t-title">Carga</text><text x="290" y="61" text-anchor="middle" class="t-small">bancos, valores, repetições</text>
+  <rect x="190" y="112" width="200" height="56" rx="12" class="box-soft"/><text x="290" y="135" text-anchor="middle" class="t-title">Tempo</text><text x="290" y="153" text-anchor="middle" class="t-small">relógio e job de pendentes</text>
+  <rect x="190" y="204" width="200" height="56" rx="12" class="box-soft"/><text x="290" y="227" text-anchor="middle" class="t-title">Falhas</text><text x="290" y="245" text-anchor="middle" class="t-small">pedido ou resposta perdidos</text>
+  <path d="M130 130 L188 52" class="edge" marker-end="url(#ar)"/><path d="M130 140 H188" class="edge" marker-end="url(#ar)"/><path d="M130 150 L188 230" class="edge" marker-end="url(#ar)"/>
+  <rect x="440" y="96" width="170" height="88" rx="14" class="box-ok"/>
+  <text x="525" y="122" text-anchor="middle" class="t-title">Serviço real</text><text x="525" y="141" text-anchor="middle" class="t-small">exemplo 12, sem mudar</text><text x="525" y="157" text-anchor="middle" class="t-small">sobre o simulador:</text><text x="525" y="172" text-anchor="middle" class="t-small">relógio injetado, sem threads</text>
+  <path d="M390 48 L438 112" class="edge" marker-end="url(#ar)"/><path d="M390 140 H438" class="edge" marker-end="url(#ar)"/><path d="M390 232 L438 168" class="edge" marker-end="url(#ar)"/>
+  <rect x="650" y="96" width="120" height="88" rx="12" class="box-bad"/>
+  <text x="710" y="122" text-anchor="middle" class="t-title">Invariantes</text><text x="710" y="141" text-anchor="middle" class="t-small">a cada passo</text><text x="710" y="157" text-anchor="middle" class="t-small">e no fim</text>
+  <path d="M610 140 H648" class="edge" marker-end="url(#ar)"/>
+  <path d="M710 184 V280 H70 V172" class="edge-dash" marker-end="url(#ar)"/>
+  <text x="390" y="294" text-anchor="middle" class="t-small">quebrou: a semente e o rastro voltam, e a semente reproduz tudo</text>
+</svg>
+</div><figcaption>O que não pode existir: um segundo gerador de números, uma leitura de <code>Instant.now()</code>, uma thread cuja ordem o sistema operacional decide, uma iteração em ordem de hash de identidade. Cada um é uma fonte de variação que a semente não controla. O simulador de bancos da trilha de conectividade já nasceu assim, e foi por isso que o exemplo 12 pôde ser testado sem mudar uma linha.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: a simulação, as invariantes e o rastro</h2>
+  <p>Cada semente cria um simulador novo e sorteia, passo a passo, o que acontece: uma transferência nova, o cliente repetindo uma chave, o job de pendentes, o relógio andando. A chance de perder cada envio também vem da semente. No fim, a rede se acalma, para conferir que o que estava pendente se resolve.</p>
+  <div class="codecol"><span class="file-tag">Simulacao.java</span><pre><code><span class="k">public</span> Resultado rodar(long semente, double chanceFixa) {
+    SimuladorDeBancos sim = <span class="k">new</span> SimuladorDeBancos(semente);
+    double chance = chanceFixa &gt;= 0 ? chanceFixa : CHANCES[(int) sim.sortearAte(CHANCES.length - 1)];
+    sim.sortearFalhas(chance);
+    Transferencias api = fabrica.apply(sim);
+    Rastro rastro = <span class="k">new</span> Rastro(sim.relogio());
+    Estado estado = <span class="k">new</span> Estado(sim, api, rastro);
+
+    <span class="k">for</span> (int passo = 0; passo &lt; PASSOS &amp;&amp; estado.violacao == null; passo++) {
+        <span class="k">switch</span> ((int) sim.sortearAte(9)) {
+            <span class="k">case</span> 0, 1, 2, 3 -&gt; estado.novaTransferencia();
+            <span class="k">case</span> 4 -&gt; estado.clienteRepete();
+            <span class="k">case</span> 5, 6 -&gt; estado.resolverPendentes();
+            <span class="k">default</span> -&gt; sim.relogio().avancar(Duration.ofSeconds(1 + sim.sortearAte(39)));
+        }
+        estado.verificarDuranteAExecucao();
+    }
+    sim.sortearFalhas(0);                            <span class="c">// a rede se acalma: o que estava pendente tem que resolver</span>
+    <span class="k">for</span> (int i = 0; i &lt; 6 &amp;&amp; estado.violacao == null; i++) {
+        sim.relogio().avancar(Duration.ofSeconds(35));
+        estado.resolverPendentes();
+        estado.verificarDuranteAExecucao();
+    }
+    estado.verificarNoFim();
+    <span class="k">return</span> <span class="k">new</span> Resultado(semente, chance, estado.chaves.size(), estado.semResposta, estado.violacao, estado.culpada, rastro);
+}</code></pre></div>
+  <p>As invariantes não descrevem um cenário; descrevem o que vale em qualquer um. O simulador sabe a verdade (o que o banco executou), e a plataforma tem a versão dela; a invariante compara as duas.</p>
+  <div class="codecol"><span class="file-tag">Simulacao.java · as invariantes</span><pre><code>/** Dinheiro não sai duas vezes. Verificado depois de cada passo, para apontar o momento exato. */
+<span class="k">void</span> verificarDuranteAExecucao() {
+    <span class="k">for</span> (Pedido p : chaves.values()) {
+        <span class="k">if</span> (sim.execucoesDe(p.banco(), p.referencia()) &gt; 1) {
+            falhar("o " + p.banco() + " executou " + p.referencia() + " " + sim.execucoesDe(p.banco(), p.referencia()) + " vezes", p);
+            <span class="k">return</span>;
+        }
+    }
+}
+
+/** Depois que a rede se acalma: o que a plataforma diz ter feito foi feito, e onde há consulta, nada fica pendente. */
+<span class="k">void</span> verificarNoFim() {
+    <span class="k">for</span> (Pedido p : chaves.values()) {
+        <span class="k">if</span> (violacao != null) {
+            <span class="k">return</span>;
+        }
+        long execucoes = sim.execucoesDe(p.banco(), p.referencia());
+        Situacao s = visao.get(p.referencia());
+        <span class="k">if</span> (s == Situacao.ACEITA &amp;&amp; execucoes != 1) {
+            falhar(p.referencia() + " está ACEITA na plataforma e foi executada " + execucoes + " vezes", p);
+        } else <span class="k">if</span> (s != Situacao.ACEITA &amp;&amp; sim.capacidades(p.banco()).temConsulta()) {
+            falhar(p.referencia() + " continua " + s + " no " + p.banco() + ", que tem consulta", p);
+        }
+    }
+}</code></pre></div>
+  <p>A semente que quebrou vira um teste de exemplo. O rastro diz o que aconteceu, e o teste programa exatamente aquilo. Daqui em diante, a regressão é pega pelo teste rápido, e a simulação segue procurando o próximo caminho.</p>
+  <div class="codecol"><span class="file-tag">TestesDeExemplo.java · a semente virou teste</span><pre><code>s.sim().programarFalhas(Falha.PERDE_PEDIDO, Falha.PERDE_RESPOSTA);
+s.api().transferir("k-1", "Cerrado", "d-1", 10_000);          <span class="c">// o pedido se perde</span>
+s.sim().relogio().avancar(Duration.ofSeconds(31));
+s.api().resolverPendentes();                                  <span class="c">// reenvia; o banco executa e a resposta se perde</span>
+s.sim().relogio().avancar(Duration.ofSeconds(5));
+s.api().resolverPendentes();                                  <span class="c">// a consulta ainda não mostra o reenvio</span>
+<span class="k">return</span> s.sim().execucoesDe("Cerrado", "TRF-1") == 1;</code></pre></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>O sistema precisa ser simulável</h3><p>Relógio injetado, nenhum sorteio fora da semente, nenhuma thread de verdade e as dependências externas trocadas por simuladores. Num sistema que não nasceu assim, a reforma é o grosso do custo.</p></div><div class="note warn"><h3>O simulador é um modelo</h3><p>A simulação só acha os defeitos que o modelo permite. Se o simulador não sabe que o banco pode responder 200 e não executar, nenhuma semente vai achar o que acontece nesse caso.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Defeitos da JVM, do sistema operacional, do driver de banco de dados, de um banco real que se comporta diferente do simulado. Para isso, testes contra o ambiente real e de caos continuam necessários.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Incidentes que "não dá para reproduzir", um teste de integração instável que ninguém desliga, ou um sistema em que um defeito custa dinheiro: transferências, saldos, filas de pagamento.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Property-based testing (exemplo 08)</td><td>A mesma ideia, de entradas sorteadas e propriedades em vez de casos. A simulação sorteia também o tempo e as falhas, e testa o sistema inteiro em vez de uma função.</td></tr>
+    <tr><td>Mutation testing (exemplo 09)</td><td>A regressão deste exemplo é um mutante que os seis testes deixam vivo. A simulação o mata; o teste tirado da semente passa a matá-lo também.</td></tr>
+    <tr><td>Test doubles (exemplo 07)</td><td>O simulador de bancos é um fake, com um detalhe: o comportamento dele é sorteado pela semente, e não programado pelo teste.</td></tr>
+    <tr><td>Idempotência (exemplo 12)</td><td>O alvo. A simulação confirma, em 1.000 sementes, que as regras do exemplo 12 valem nas combinações que os testes dele não escolheram.</td></tr>
+    <tr><td>Load testing (exemplo 19)</td><td>Os dois sorteiam carga. O teste de carga mede o que acontece com muito tráfego; a simulação procura o que dá errado com qualquer tráfego.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Quem testa assim são, em geral, os times que constroem bancos de dados e sistemas financeiros: onde um defeito raro aparece em produção cedo ou tarde, e custa caro.</p>
+  <div class="cases">
+    <div class="case"><span class="who">FoundationDB</span><h3>O sistema inteiro num processo simulado</h3>
+      <p><b>Problema:</b> um banco de dados distribuído e transacional, em que defeitos de concorrência e de falha de rede aparecem só em combinações raras.</p>
+      <p><b>Escolha:</b> o código roda num simulador determinístico, com rede, discos e máquinas simulados, e falhas injetadas de propósito em pontos do código (o BUGGIFY), sob uma semente.</p>
+      <p><b>Por quê:</b> qualquer falha achada é reproduzida exatamente, e o simulador roda o equivalente a muito tempo de produção.</p>
+      <p><b>Trade-off:</b> o código foi escrito desde o início para rodar no simulador, com um modelo próprio de concorrência.</p></div>
+    <div class="case"><span class="who">TigerBeetle</span><h3>Um simulador que roda sem parar</h3>
+      <p><b>Problema:</b> um banco de dados de contabilidade financeira, em que um lançamento perdido ou duplicado é inaceitável.</p>
+      <p><b>Escolha:</b> um simulador determinístico que cria clusters, injeta falhas de rede, de disco e de relógio, e verifica as invariantes de contabilidade, rodando continuamente em muitas máquinas.</p>
+      <p><b>Por quê:</b> o mesmo argumento deste exemplo: o caminho raro é achado pela semente, não pela imaginação de quem escreve o teste.</p>
+      <p><b>Trade-off:</b> uma disciplina de código (sem alocação dinâmica livre, tempo injetado) que nem todo sistema aceita.</p></div>
+    <div class="case"><span class="who">Antithesis</span><h3>Determinismo sem reescrever o sistema</h3>
+      <p><b>Problema:</b> a maioria dos sistemas não nasceu simulável, e reescrever para isso custa demais.</p>
+      <p><b>Escolha:</b> rodar o sistema, com as dependências reais, dentro de uma máquina virtual determinística, que controla tempo, escalonamento e falhas.</p>
+      <p><b>Por quê:</b> traz a reprodução exata para software comum, sem relógio injetado no código.</p>
+      <p><b>Trade-off:</b> uma plataforma externa, paga, e execuções mais lentas que as de um simulador escrito para o próprio sistema.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td><code>java.time.Clock</code></td><td class="param">relógio injetado</td><td>o código pergunta a hora a um objeto que o teste controla</td><td><code>Clock.systemUTC()</code> se ninguém injetar</td><td>um <code>Instant.now()</code> esquecido num canto: a semente deixa de reproduzir</td></tr>
+      <tr><td><code>java.util.Random</code></td><td class="param">semente no construtor</td><td>a mesma semente dá a mesma sequência</td><td>sem semente: uma diferente a cada execução</td><td>um segundo <code>Random</code>, ou <code>ThreadLocalRandom</code>, ou <code>UUID.randomUUID()</code> no meio do código</td></tr>
+      <tr><td>jqwik</td><td class="param"><code>tries</code>, <code>seed</code></td><td>quantas execuções, e qual semente repetir</td><td>1000 tentativas</td><td>não guardar a semente da falha: o jqwik mostra, e o pipeline joga fora</td></tr>
+      <tr><td>jqwik, stateful</td><td class="param"><code>ActionChain</code></td><td>sequências sorteadas de ações com invariantes</td><td>—</td><td>ações que não avançam o tempo: os defeitos de janela nunca aparecem</td></tr>
+      <tr><td>madsim, turmoil (Rust)</td><td class="param">semente da execução</td><td>rede, tempo e tarefas simulados para código assíncrono</td><td>—</td><td>dependências que usam o relógio ou a rede de verdade, por fora do simulador</td></tr>
+      <tr><td>Iteração de coleções</td><td class="param"><code>HashMap</code>, <code>HashSet</code></td><td>a ordem depende do hash</td><td>hash de identidade para objetos sem <code>hashCode</code></td><td>decidir algo na ordem de um <code>HashSet</code> de objetos sem <code>hashCode</code> próprio</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">A simulação no pipeline</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">SimulacaoTest.java · JUnit 5</span>
+<pre><span class="k">@ParameterizedTest</span>
+<span class="k">@MethodSource</span>("sementes")
+<span class="k">void</span> exemplo12EmQualquerSemente(<span class="k">long</span> semente) {
+    Resultado r = <span class="k">new</span> Simulacao(Exemplo12::<span class="k">new</span>).rodar(semente);
+<span class="hl">    assertTrue(r.passou(), () -&gt; "semente " + semente + ": " + r.violacao()</span>
+<span class="hl">            + "\n" + String.join("\n", r.rastro().de(r.culpada())));</span>
+}
+
+<span class="k">static</span> LongStream sementes() {
+    <span class="k">long</span> base = Long.getLong("simulacao.base", 1);     <span class="c">// no CI noturno: a data</span>
+    <span class="k">int</span> quantas = Integer.getInteger("simulacao.quantas", 200);
+    <span class="k">return</span> LongStream.range(base, base + quantas);
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">pipeline · duas velocidades</span>
+<pre><span class="c"># a cada commit: rápido, sempre as mesmas sementes</span>
+./mvnw test -Dsimulacao.base=1 -Dsimulacao.quantas=200
+
+<span class="c"># toda noite: sementes novas, muitas</span>
+<span class="hl">./mvnw test -Dsimulacao.base=$(date +%Y%m%d)000 \</span>
+<span class="hl">            -Dsimulacao.quantas=100000</span>
+
+<span class="c"># uma falha: a semente vai para a mensagem, e reproduz no laptop</span>
+./mvnw test -Dsimulacao.base=20261222047 -Dsimulacao.quantas=1</pre>
+      <p class="hint">As sementes do commit são fixas, para o teste não ficar vermelho por sorte. As da noite são novas, para procurar caminhos que ninguém ainda percorreu.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">No dia a dia</h2>
+  <div class="notes">
+    <div class="note"><h3>Toda falha vira teste</h3><p>A semente que quebrou é traduzida num teste de exemplo, com as falhas programadas. A simulação acha; o teste guarda.</p></div>
+    <div class="note"><h3>Determinismo verificado</h3><p>Um teste que roda a mesma semente duas vezes e compara os rastros. Ele quebra no dia em que alguém usar <code>Instant.now()</code> no lugar errado, e não meses depois, quando uma semente não reproduzir.</p></div>
+    <div class="note"><h3>Calibrar as falhas</h3><p>Perdas realistas raramente acham defeitos de duas perdas seguidas. Na simulação, a chance é alta de propósito, e varia por semente.</p></div>
+    <div class="note"><h3>O simulador evolui com os incidentes</h3><p>Cada incidente de produção que o simulador não sabia produzir vira um comportamento novo dele. Foi assim que a trilha cresceu, do timeout do 12 à capacidade do 17.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é deterministic simulation testing?</summary><p>Rodar o sistema de verdade sobre um ambiente simulado em que tudo o que varia (tempo, rede, ordem, falhas) sai de uma semente. Milhares de sementes exploram combinações; a que quebra uma invariante reproduz a execução inteira.</p></details>
+    <details><summary>Qual a diferença para um teste com falhas aleatórias?</summary><p>A reprodução. O teste aleatório acha o defeito e não consegue repetir; a simulação devolve a semente, e a semente repete tudo, na mesma ordem, no laptop de quem vai consertar.</p></details>
+    <details><summary>O que é uma invariante, aqui?</summary><p>Uma regra que vale em qualquer execução: o banco nunca executa a mesma transferência duas vezes; o que a plataforma diz aceito foi executado; nada fica pendente onde o banco tem consulta.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que impede um sistema de ser simulado?</summary><p>Qualquer fonte de variação fora da semente: relógio do sistema, threads, sorteios sem semente, iteração em ordem de hash de identidade, chamadas de rede reais. O primeiro trabalho é injetar o relógio e trocar as dependências por simuladores.</p></details>
+    <details><summary>Por que a chance de falha na simulação é tão maior que a real?</summary><p>Porque o objetivo é achar combinações raras. Com 1% de perda, um defeito que precisa de duas perdas seguidas quase nunca aparece; com 20% a 50%, aparece em algumas sementes por mil.</p></details>
+    <details><summary>Como se mede o quanto a simulação explora?</summary><p>Contando o que ela exercita: quantas respostas perdidas, quantos reenvios, quantas consultas cedo demais. Um caminho que nenhuma semente percorre é um sinal de que o simulador ou a carga não o produzem.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um incidente em produção não se reproduz no ambiente de teste. O que você faz?</summary>
+      <p>Descrevo o incidente como falhas e tempos, e tento produzi-lo no simulador. Se o simulador não sabe produzir aquilo, ele ganha o comportamento novo; depois, as sementes procuram outras combinações em volta.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o sistema não é simulável?" Começo pelo pedaço que custa dinheiro, com relógio injetado e a dependência externa atrás de uma interface.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o número de execuções do teste instável esperando que ele falhe de novo.</p></details>
+    <details><summary>A simulação achou uma falha numa semente. E agora?</summary>
+      <p>Leio o rastro da transferência que quebrou, escrevo o teste de exemplo que programa aquelas falhas, vejo o teste falhar, conserto e vejo os dois passarem: o teste e a semente.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não deixar só a semente como teste?" Porque a semente depende do código: mudou a ordem de um sorteio, ela passa a gerar outra execução. O teste de exemplo não muda.</p>
+      <p class="pit"><b>Erro comum:</b> consertar sem antes ter um teste que falha.</p></details>
+    <details><summary>Quantas sementes rodar?</summary>
+      <p>Poucas e fixas a cada commit, para o resultado não depender de sorte; muitas e novas toda noite, para explorar. O número certo é o que cabe no tempo: o ganho vem de rodar sempre.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a noturna quebrar e ninguém souber o que mudou?" A semente reproduz; o rastro diz o que aconteceu. Não precisa saber o que mudou para começar.</p>
+      <p class="pit"><b>Erro comum:</b> sementes novas a cada commit: o pipeline fica vermelho por coisas que não são daquele commit.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=18
+./mvnw -q compile exec:java -Dexec.args=simulation-testing</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/simulation/SimulacaoDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=18</code>.</p>
+  <p class="hint">Cenários: os testes de exemplo nas duas versões, 1.000 sementes contra o exemplo 12, as mesmas contra a regressão (com o rastro da falha), a reprodução e o teste tirado da semente, a chance de falha que acha o defeito, e o que quebra o determinismo. Saída real da demo:</p>
+  <pre class="where">==========================================================================
+1. Testes de exemplo: passam no exemplo 12 e na versão com a linha a menos
+==========================================================================
+                                                        exemplo 12   regressão
+  Cerrado perde a resposta: a consulta encontra                  ✓           ✓
+  Cerrado perde o pedido: reenvia depois da janela               ✓           ✓
+  Cerrado: consultar cedo demais não reenvia                     ✓           ✓
+  Aurora com chave: repetir é seguro                             ✓           ✓
+  Boreal sem consulta: espera o arquivo                          ✓           ✓
+  o cliente repete a chave: mesma resposta, sem banco            ✓           ✓
+
+==================================================
+2. A simulação contra o exemplo 12: 1.000 sementes
+==================================================
+  transferências simuladas: 32.002 · sem resposta do banco: 4.486 · repetições do cliente, jobs e relógio sorteados
+  sementes que quebraram alguma invariante: 0
+
+=======================================
+3. A mesma simulação contra a regressão
+=======================================
+  sementes que quebraram: 49 de 1.000; a primeira foi a 47 (chance de perder cada envio: 20%)
+  invariante: o Cerrado executou TRF-25 2 vezes
+
+  a história de TRF-25 no rastro da semente 47:
+    12:04:20  k-25 → Cerrado: DESCONHECIDA · TRF-25
+    12:05:13  pendentes: AINDA_DESCONHECIDA · TRF-25
+    12:05:13    (o Cerrado executou TRF-25)
+    12:05:16  pendentes: REENVIADA · TRF-25
+    12:05:16    (o Cerrado executou TRF-25)
+    12:05:16  INVARIANTE QUEBRADA: o Cerrado executou TRF-25 2 vezes
+
+========================================
+4. A semente reproduz tudo, e vira teste
+========================================
+  semente 47, duas vezes: 74 e 74 linhas de rastro, impressões 0c59177c e 0c59177c → idênticas
+  a mesma semente no exemplo 12: passa
+  o teste escrito a partir do rastro (perde o pedido, o reenvio perde a resposta, consulta 5 s depois):
+    exemplo 12: ✓ · regressão: ✗
+
+===========================================================================
+5. Quanto falhar: a chance de perder cada envio decide se o defeito aparece
+===========================================================================
+  chance de perder um envio    sementes que acham (de 500)
+  1%                                                  0
+  5%                                                  0
+  20%                                                17
+  50%                                                89
+  na produção, 1% de perda é muito; na simulação, é pouco para achar um defeito que precisa de duas perdas seguidas
+
+==============================
+6. O que quebra o determinismo
+==============================
+  200 sementes, cada uma rodada duas vezes: 200 rastros idênticos
+  o simulador e o exemplo 12 não leem o relógio do sistema, não usam threads e só sorteiam com a semente
+
+  um contraexemplo: um HashSet de objetos sem hashCode próprio, percorrido duas vezes com os mesmos dados
+  a ordem foi a mesma nas duas vezes? não
+  o hash de identidade muda a cada execução: uma decisão tomada nessa ordem não se reproduz pela semente</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const BANCOS = ["Aurora", "Boreal", "Cerrado"];
+  const CAP = { Aurora: { chave: true, consulta: true, atraso: 0 }, Boreal: { chave: false, consulta: false, atraso: 0 }, Cerrado: { chave: false, consulta: true, atraso: 30 } };
+  const CHANCES = [0.02, 0.05, 0.1, 0.2, 0.3, 0.5];
+  let versao = "reg", chanceFixa = -1, selecionada = null, modo = "culpada", vezes = 0;
+
+  function rng(seed) {
+    let a = (seed * 2654435761) >>> 0;
+    return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const hora = s => { const t = 12 * 3600 + s; return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(x => String(x).padStart(2, "0")).join(":"); };
+
+  // o simulador de bancos: relógio, falhas sorteadas, execuções, chave e consulta com atraso
+  function simulador(semente) {
+    const r = rng(semente), sim = { agora: 0, chance: 0, execucoes: [] };
+    sim.ate = n => n <= 0 ? 0 : Math.floor(r() * (n + 1));
+    const falha = () => sim.chance > 0 && r() < sim.chance ? (r() < 0.5 ? "PEDIDO" : "RESPOSTA") : null;
+    sim.enviar = (banco, p) => {
+      sim.agora += 1;
+      const f = falha();
+      if (f === "PEDIDO") { sim.agora += 10; return false; }
+      const repetida = CAP[banco].chave && p.chave && sim.execucoes.some(e => e.banco === banco && e.chave === p.chave);
+      if (!repetida) sim.execucoes.push({ banco, ref: p.ref, chave: p.chave, em: sim.agora });
+      if (f === "RESPOSTA") { sim.agora += 10; return false; }
+      return true;
+    };
+    sim.consultar = (banco, ref) => { sim.agora += 1; return sim.execucoes.some(e => e.banco === banco && e.ref === ref && e.em <= sim.agora - CAP[banco].atraso); };
+    sim.vezes = (banco, ref) => sim.execucoes.filter(e => e.banco === banco && e.ref === ref).length;
+    return sim;
+  }
+
+  // o serviço do exemplo 12: conector seguro, registro por chave, pendentes; a regressão não reinicia a janela
+  function servico(sim, regressao) {
+    const registro = new Map(), pendentes = [];
+    const enviar = (banco, p) => {
+      const pc = CAP[banco].chave ? { ...p, chave: p.ref } : p;
+      for (let i = 0; i < (CAP[banco].chave ? 3 : 1); i++) if (sim.enviar(banco, pc)) return "ACEITA";
+      return "DESCONHECIDA";
+    };
+    const resolver = (banco, p, desde) => {
+      if (!CAP[banco].consulta) return "AGUARDA_ARQUIVO";
+      if (sim.consultar(banco, p.ref)) return "ENCONTRADA";
+      if (sim.agora < desde + CAP[banco].atraso) return "AGUARDA_JANELA";
+      return enviar(banco, p) === "ACEITA" ? "REENVIADA" : "AINDA_DESCONHECIDA";
+    };
+    return {
+      transferir(chave, banco) {
+        if (registro.has(chave)) return registro.get(chave);
+        const p = { ref: "TRF-" + (registro.size + 1), chave: null };
+        const r = { ref: p.ref, sit: enviar(banco, p) };
+        registro.set(chave, r);
+        if (r.sit === "DESCONHECIDA") pendentes.push({ chave, banco, p, desde: sim.agora });
+        return r;
+      },
+      resolverPendentes() {
+        const res = [];
+        for (let i = 0; i < pendentes.length; i++) {
+          const x = pendentes[i], r = resolver(x.banco, x.p, x.desde);
+          res.push([x.p.ref, r]);
+          if (r === "ENCONTRADA" || r === "REENVIADA") { registro.set(x.chave, { ref: x.p.ref, sit: "ACEITA" }); pendentes.splice(i--, 1); }
+          else if (r === "AINDA_DESCONHECIDA" && !regressao) x.desde = sim.agora;
+        }
+        return res;
+      }
+    };
+  }
+
+  // a simulação: a semente decide a carga, o tempo e as falhas; as invariantes valem em qualquer execução
+  function rodar(semente, regressao, chanceFixa) {
+    const sim = simulador(semente);
+    const chance = chanceFixa >= 0 ? chanceFixa : CHANCES[sim.ate(CHANCES.length - 1)];
+    sim.chance = chance;
+    const api = servico(sim, regressao), rastro = [], pedidos = new Map(), visao = new Map();
+    let vistas = 0, violacao = null, culpada = null, semResposta = 0;
+    const anotar = e => rastro.push(hora(sim.agora) + "  " + e);
+    const execucoes = () => { for (; vistas < sim.execucoes.length; vistas++) anotar("  (o " + sim.execucoes[vistas].banco + " executou " + sim.execucoes[vistas].ref + ")"); };
+    const falhar = (m, ref) => { violacao = m; culpada = ref; anotar("INVARIANTE QUEBRADA: " + m); };
+    const durante = () => { for (const p of pedidos.values()) { const n = sim.vezes(p.banco, p.ref); if (n > 1) { falhar("o " + p.banco + " executou " + p.ref + " " + n + " vezes", p.ref); return; } } };
+    const resolver = () => { for (const [ref, r] of api.resolverPendentes()) { anotar("pendentes: " + r + " · " + ref); if (r === "ENCONTRADA" || r === "REENVIADA") visao.set(ref, "ACEITA"); } execucoes(); };
+    for (let passo = 0; passo < 80 && !violacao; passo++) {
+      const a = sim.ate(9);
+      if (a <= 3) {
+        const chave = "k-" + (pedidos.size + 1), banco = BANCOS[sim.ate(2)]; sim.ate(99900);
+        const r = api.transferir(chave, banco);
+        pedidos.set(chave, { banco, ref: r.ref }); visao.set(r.ref, r.sit); if (r.sit === "DESCONHECIDA") semResposta++;
+        anotar(chave + " → " + banco + ": " + r.sit + " · " + r.ref); execucoes();
+      } else if (a === 4) {
+        if (pedidos.size) { const ks = [...pedidos.keys()], chave = ks[sim.ate(ks.length - 1)], p = pedidos.get(chave); const r = api.transferir(chave, p.banco); anotar(chave + " repetida pelo cliente: " + r.sit + " · " + r.ref); execucoes(); }
+      } else if (a <= 6) resolver();
+      else sim.agora += 1 + sim.ate(39);
+      durante();
+    }
+    sim.chance = 0;
+    for (let i = 0; i < 6 && !violacao; i++) { sim.agora += 35; resolver(); durante(); }
+    if (!violacao) for (const p of pedidos.values()) {
+      const n = sim.vezes(p.banco, p.ref), s = visao.get(p.ref);
+      if (s === "ACEITA" && n !== 1) { falhar(p.ref + " está ACEITA na plataforma e foi executada " + n + " vezes", p.ref); break; }
+      if (s !== "ACEITA" && CAP[p.banco].consulta) { falhar(p.ref + " continua " + s + " no " + p.banco + ", que tem consulta", p.ref); break; }
+    }
+    let h = 0; for (const c of rastro.join("\n")) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0;
+    return { semente, chance, transferencias: pedidos.size, semResposta, violacao, culpada, rastro, impressao: (h >>> 0).toString(16).padStart(8, "0") };
+  }
+
+  /** Roda a mesma semente de novo, de verdade, e compara o rastro linha a linha. */
+  function denovo(r) {
+    if (!vezes) return "";
+    let iguais = 0;
+    for (let i = 0; i < vezes; i++) { const x = rodar(r.semente, versao === "reg", chanceFixa); if (x.rastro.join("\n") === r.rastro.join("\n")) iguais++; }
+    return "\nrodada de novo " + vezes + "×: " + (iguais === vezes ? "rastro idêntico" : (vezes - iguais) + " diferente(s)");
+  }
+
+  function render() {
+    document.querySelectorAll("[data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === versao)));
+    document.querySelectorAll("[data-ch]").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.ch) === chanceFixa)));
+    $("b-culpada").setAttribute("aria-pressed", String(modo === "culpada")); $("b-tudo").setAttribute("aria-pressed", String(modo === "tudo"));
+    const res = []; for (let s = 1; s <= 200; s++) res.push(rodar(s, versao === "reg", chanceFixa));
+    const falhas = res.filter(r => r.violacao);
+    if (selecionada === null || selecionada > 200) selecionada = falhas.length ? falhas[0].semente : 1;
+    const g = $("sementes"); g.innerHTML = "";
+    res.forEach(r => {
+      const b = document.createElement("button"); b.className = (r.violacao ? "bad" : "ok") + (r.semente === selecionada ? " sel" : "");
+      b.textContent = r.semente; b.title = "semente " + r.semente + (r.violacao ? ": " + r.violacao : ": passou");
+      b.setAttribute("aria-label", b.title);
+      b.addEventListener("click", () => { selecionada = r.semente; vezes = 0; render(); }); g.appendChild(b);
+    });
+    $("resumo").textContent = (versao === "reg" ? "com a linha a menos" : "exemplo 12") + "\nquebraram: " + falhas.length + " de 200";
+    const tot = res.reduce((s, r) => s + r.transferencias, 0), sr = res.reduce((s, r) => s + r.semResposta, 0);
+    $("kv").innerHTML = "<dt>transferências</dt><dd>" + tot.toLocaleString("pt-BR") + "</dd><dt>sem resposta do banco</dt><dd>" + sr.toLocaleString("pt-BR") + "</dd><dt>testes de exemplo</dt><dd>6 de 6 passam nas duas versões</dd>";
+    const r = res[selecionada - 1];
+    $("t-titulo").textContent = "Semente " + r.semente + " (perde " + Math.round(r.chance * 100) + "% dos envios)";
+    $("t-big").textContent = (r.violacao ? "quebrou: " + r.violacao : "passou: " + r.transferencias + " transferências, " + r.semResposta + " sem resposta") +
+      "\nimpressão do rastro: " + r.impressao + denovo(r);
+    const linhas = modo === "culpada" && r.culpada ? r.rastro.filter(l => new RegExp(r.culpada + "(?!\\d)").test(l)) : r.rastro;
+    $("b-culpada").disabled = !r.culpada;
+    $("t-log").textContent = linhas.join("\n");
+    const v = $("verdict");
+    if (versao === "reg") { v.className = falhas.length ? "verdict bad" : "verdict"; v.textContent = falhas.length ? "💥 Os 6 testes de exemplo passam, e " + falhas.length + " de 200 sementes acham uma transferência executada duas vezes. Cada uma reproduz a execução inteira." : "Nenhuma semente achou o defeito com essa chance de falha: perdas raras quase nunca se combinam."; }
+    else { v.className = "verdict ok"; v.textContent = "✓ O exemplo 12 passa nas 200 sementes: as invariantes valem nas combinações que os testes dele não escolheram."; }
+  }
+
+  document.querySelectorAll("[data-v]").forEach(b => b.addEventListener("click", () => { versao = b.dataset.v; selecionada = null; vezes = 0; render(); }));
+  document.querySelectorAll("[data-ch]").forEach(b => b.addEventListener("click", () => { chanceFixa = Number(b.dataset.ch); selecionada = null; vezes = 0; render(); }));
+  $("b-culpada").addEventListener("click", () => { modo = "culpada"; render(); });
+  $("b-tudo").addEventListener("click", () => { modo = "tudo"; render(); });
+  $("b-denovo").addEventListener("click", () => { vezes++; render(); });
+  render();
+})();
+
+</script>
+</html>

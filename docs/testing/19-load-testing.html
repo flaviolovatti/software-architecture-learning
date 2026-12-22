@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Load testing · Qualidade e testes</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 10px; white-space: pre-line; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 10px 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+.tl { width: 100%; height: auto; display: block; margin-top: 4px; }
+.tl .vz { fill: var(--ok); } .tl .p99 { fill: var(--warn); } .tl .p99.alto { fill: var(--bad); }
+.tl .faixa { fill: var(--warn-soft); } .tl .eixo { stroke: var(--line); } .tl text { font: 16px var(--font-mono); fill: var(--muted); }
+.legenda { font-size: .78rem; color: var(--muted); margin: 10px 0 0; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html" aria-current="page">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Qualidade e testes · 19</span>
+  <h1>Load testing</h1>
+  <p class="lede">Um teste de carga responde quanto o sistema aguenta e o que os clientes sentem quando ele chega perto disso. A resposta depende de como o teste gera a carga. O teste mais comum usa usuários virtuais que esperam cada resposta antes de mandar o próximo pedido. Quando o sistema fica lento, eles mandam menos, e o relatório esconde a fila. Este exemplo põe a plataforma do exemplo 17 sob dois testes: o que esconde a fila e o que se comporta como os clientes de verdade.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">10 minutos de teste, duas medições</h2>
+  <p class="hint">À esquerda, o que o teste configurado relata. À direita, o que os clientes sentiram com a mesma carga nominal: eles chegam no ritmo deles, desistem em 30 s e repetem uma vez. Comece pelo teste fechado e troque para o aberto. Depois, suba a carga além de 100% com a plataforma de antes.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Modelo do teste</span>
+    <div class="seg"><button data-m="fechado" aria-pressed="true">Fechado: usuários virtuais</button><button data-m="aberto" aria-pressed="false">Aberto: chegadas por segundo</button></div></div>
+  <div><span class="group-label">Latência do relatório</span>
+    <div class="seg"><button data-l="envio" aria-pressed="true">Do envio</button><button data-l="previsto" aria-pressed="false">De quando o pedido devia sair</button></div></div>
+  <div><span class="group-label">Clientes do teste</span>
+    <div class="seg"><button data-r="0" aria-pressed="true">Desistem</button><button data-r="1" aria-pressed="false">Desistem e repetem uma vez</button></div></div>
+  <div><span class="group-label">Plataforma</span>
+    <div class="seg"><button data-p="antes" aria-pressed="false">Antes: frota única</button><button data-p="depois" aria-pressed="true">Depois: células (17)</button></div></div>
+  <div><span class="group-label">Carga (100% = 260 por segundo)</span>
+    <div class="seg"><button data-c="50" aria-pressed="true">50%</button><button data-c="90" aria-pressed="false">90%</button><button data-c="110" aria-pressed="false">110%</button><button data-c="125" aria-pressed="false">125%</button></div></div>
+  <div><span class="group-label">Incidente</span>
+    <div class="seg"><button data-i="0" aria-pressed="false">Nenhum</button><button data-i="1" aria-pressed="true">Boreal a 8/s do minuto 2 ao 4</button></div></div>
+</div>
+<p class="hint" id="descricao"></p>
+<div class="board">
+  <div class="card"><h3>O que o teste relata</h3>
+    <p class="state-big" id="t-big"></p>
+    <svg class="tl" id="t-vz" viewBox="0 0 600 92" role="img" aria-label="Vazão relatada pelo teste, a cada 10 segundos"></svg>
+    <svg class="tl" id="t-p99" viewBox="0 0 600 92" role="img" aria-label="p99 relatado pelo teste, a cada 10 segundos"></svg>
+    <dl class="kv" id="t-kv"></dl></div>
+  <div class="card"><h3>O que os clientes sentiram</h3>
+    <p class="state-big" id="r-big"></p>
+    <svg class="tl" id="r-vz" viewBox="0 0 600 92" role="img" aria-label="Vazão sentida pelos clientes, a cada 10 segundos"></svg>
+    <svg class="tl" id="r-p99" viewBox="0 0 600 92" role="img" aria-label="p99 sentido pelos clientes, a cada 10 segundos"></svg>
+    <dl class="kv" id="r-kv"></dl></div>
+</div>
+<p class="legenda">Em cada quadro, em cima: transferências concluídas por segundo. Embaixo: o p99 a cada 10 s, em vermelho a partir de 30 s, quando o cliente já desistiu. A faixa amarela marca o incidente. As duas colunas usam a mesma escala.</p>
+<div class="verdict" id="verdict"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: usuários virtuais que esperam a resposta</h2>
+  <p>É o teste que quase todo mundo escreve primeiro: N usuários virtuais, cada um mandando um pedido num ritmo fixo (aqui, a cada 2 s, o tempo de ida e volta de um pedido atendido). Cada usuário espera a resposta do pedido anterior antes de mandar o próximo. É o modelo fechado. A latência é medida do envio até a resposta.</p>
+  <div class="codecol"><span class="file-tag">ANTES · UsuariosVirtuais.java</span><pre><code>@Override
+<span class="k">public</span> List&lt;Pedido&gt; chegando(long agora) {
+    List&lt;Pedido&gt; novos = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (Usuario u : usuarios) {
+        <span class="k">if</span> (agora % INTERVALO == u.fase) {
+            previstos++;                                   <span class="c">// o que o teste queria mandar neste segundo</span>
+        }
+        <span class="k">if</span> (u.emVoo != null || u.previsto &gt; agora) {
+            continue;                                      <span class="c">// esperando a resposta: este pedido não sai</span>
+        }
+        u.emVoo = <span class="k">new</span> Pedido(proximoId++, u.loja, u.banco, agora, false);
+        donoDoPedido.put(u.emVoo.id(), u);
+        previstoDoPedido.put(u.emVoo.id(), u.previsto);
+        u.previsto += INTERVALO;
+        novos.add(u.emVoo);
+        doEnvio.enviado(agora);
+    }
+    <span class="k">return</span> novos;
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> concluido(Pedido p, long agora) {
+    Usuario u = donoDoPedido.remove(p.id());
+    <span class="k">if</span> (u == null) {
+        <span class="k">return</span>;                                            <span class="c">// já tinha desistido</span>
+    }
+    u.emVoo = null;
+    doEnvio.concluido(agora, (int) (agora - p.chegouEm()));                     <span class="c">// o que o relatório mostra</span>
+    doPrevisto.concluido(agora, (int) (agora - previstoDoPedido.get(p.id())));  <span class="c">// o que o usuário sentiu</span>
+}</code></pre></div>
+  <ul>
+    <li><b>O teste alivia a carga justo quando o sistema piora.</b> Com o Boreal atendendo 8 por segundo, os 80 usuários do Boreal ficam presos esperando. Do minuto 2 ao 5, o teste devia mandar 23.400 pedidos e mandou 18.805. Os clientes de verdade não param de chegar porque o banco ficou lento.</li>
+    <li><b>O relógio começa tarde (coordinated omission).</b> O pedido que devia sair às 10:00:00 e saiu às 10:00:40 aparece no relatório com a latência da resposta, não com os 40 s que esperou para sair. No cenário 1 da demo, o p99 do envio é 1 s, e o p99 contado de quando o pedido devia sair é 120 s.</li>
+    <li><b>Ninguém repete.</b> Um cliente que desiste em 30 s e tenta de novo dobra a carga no pior momento. Sem isso, o teste vê um soluço e conclui que a plataforma se recupera sozinha, quando, no exemplo 17, ela não se recupera.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Quem decide o ritmo: a resposta ou o relógio</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 320" role="img" aria-label="Em cima, o modelo fechado: 260 usuários virtuais mandam um pedido para a plataforma e só mandam o próximo depois da resposta. Com a plataforma lenta, eles mandam menos, e o relógio da latência começa no envio. Embaixo, o modelo aberto: um relógio de chegadas manda 130 pedidos por segundo, responda a plataforma ou não. Com a plataforma lenta, a fila cresce, os clientes desistem em 30 segundos e repetem uma vez, e o relógio da latência começa na chegada.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="10" y="22" class="t-accent">Fechado</text>
+  <rect x="10" y="36" width="170" height="76" rx="12" class="box-soft"/>
+  <text x="95" y="68" text-anchor="middle" class="t-title">260 usuários</text><text x="95" y="88" text-anchor="middle" class="t-small">um pedido por vez</text>
+  <rect x="300" y="36" width="170" height="76" rx="12" class="box-soft"/>
+  <text x="385" y="68" text-anchor="middle" class="t-title">Plataforma</text><text x="385" y="88" text-anchor="middle" class="t-small">exemplo 17</text>
+  <path d="M180 58 H298" class="edge" marker-end="url(#ar)"/><text x="239" y="50" text-anchor="middle" class="t-small">envia</text>
+  <path d="M298 92 H182" class="edge-dash" marker-end="url(#ar)"/><text x="239" y="110" text-anchor="middle" class="t-small">só depois da resposta</text>
+  <rect x="540" y="36" width="230" height="76" rx="12" class="box-bad"/>
+  <text x="655" y="64" text-anchor="middle" class="t-title">lenta → manda menos</text><text x="655" y="86" text-anchor="middle" class="t-small">a latência conta do envio</text>
+  <path d="M470 74 H538" class="edge" marker-end="url(#ar)"/>
+  <text x="10" y="182" class="t-accent">Aberto</text>
+  <rect x="10" y="196" width="170" height="76" rx="12" class="box-accent"/>
+  <text x="95" y="228" text-anchor="middle" class="t-title">Chegadas</text><text x="95" y="248" text-anchor="middle" class="t-small">130 por segundo</text>
+  <rect x="300" y="196" width="170" height="76" rx="12" class="box-soft"/>
+  <text x="385" y="228" text-anchor="middle" class="t-title">Plataforma</text><text x="385" y="248" text-anchor="middle" class="t-small">exemplo 17</text>
+  <path d="M180 234 H298" class="edge" marker-end="url(#ar)"/><text x="239" y="226" text-anchor="middle" class="t-small">no relógio</text>
+  <path d="M385 272 V300 H95 V274" class="edge-dash" marker-end="url(#ar)"/><text x="239" y="314" text-anchor="middle" class="t-small">desistiu em 30 s: repete uma vez</text>
+  <rect x="540" y="196" width="230" height="76" rx="12" class="box-ok"/>
+  <text x="655" y="224" text-anchor="middle" class="t-title">lenta → a fila cresce</text><text x="655" y="246" text-anchor="middle" class="t-small">a latência conta da chegada</text>
+  <path d="M470 234 H538" class="edge" marker-end="url(#ar)"/>
+</svg>
+</div><figcaption>O modelo fechado faz sentido quando a população é fixa e espera de verdade: um lote de 20 workers, um caixa eletrônico. Uma API pública recebe chegadas, e chegadas não esperam. A pergunta para escolher o modelo é se o próximo pedido depende da resposta do anterior.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: chegadas abertas, relógio na chegada e clientes que repetem</h2>
+  <p>As chegadas de cada segundo são sorteadas antes de o teste começar e não dependem da plataforma. Assim, duas plataformas recebem exatamente os mesmos pedidos. A latência conta da chegada, então inclui a fila. O cliente se comporta como o do exemplo 17: desiste em 30 s e, se o teste mandar, tenta de novo uma vez.</p>
+  <div class="codecol"><span class="file-tag">ChegadasAbertas.java</span><pre><code><span class="k">public</span> ChegadasAbertas(SimuladorDeBancos sim, int segundos, LongToDoubleFunction porcentagem, <span class="k">boolean</span> repete) {
+    this.repete = repete;
+    this.medidas = <span class="k">new</span> Medidas(segundos);
+    <span class="k">for</span> (int i = 1; i &lt;= 40; i++) {
+        nomes.add(String.format("loja-%02d", i));
+    }
+    <span class="k">for</span> (long t = 0; t &lt; segundos; t++) {                  <span class="c">// a taxa não depende de como a plataforma vai</span>
+        List&lt;Pedido&gt; chegam = <span class="k">new</span> ArrayList&lt;&gt;();
+        double fator = porcentagem.applyAsDouble(t) / 100;
+        <span class="k">for</span> (String loja : nomes) {
+            <span class="k">for</span> (String banco : Chamadas.BANCOS) {
+                double taxa = CAPACIDADE_POR_LOJA.get(banco) * fator;
+                int n = (int) taxa + (sim.sortear(taxa - (int) taxa) ? 1 : 0);
+                <span class="k">for</span> (int k = 0; k &lt; n; k++) {
+                    chegam.add(<span class="k">new</span> Pedido(proximoId++, loja, banco, t, false));
+                }
+            }
+        }
+        agenda.add(chegam);
+    }
+}
+
+@Override
+<span class="k">public</span> List&lt;Pedido&gt; chegando(long agora) {
+    List&lt;Pedido&gt; chegam = <span class="k">new</span> ArrayList&lt;&gt;(repeticoes);
+    repeticoes.clear();
+    chegam.addAll(agenda.get((int) agora));
+    <span class="k">for</span> (Pedido p : chegam) {
+        abertos.put(p.id(), p);
+        medidas.enviado(agora);
+    }
+    <span class="k">return</span> chegam;
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> concluido(Pedido p, long agora) {
+    <span class="k">if</span> (abertos.remove(p.id()) != null) {
+        medidas.concluido(agora, (int) (agora - p.chegouEm()));      <span class="c">// desde a chegada: inclui a fila</span>
+    }
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> vencer(long agora) {
+    <span class="k">for</span> (Iterator&lt;Pedido&gt; it = abertos.values().iterator(); it.hasNext(); ) {
+        Pedido p = it.next();
+        <span class="k">if</span> (p.chegouEm() + PRAZO &gt; agora) {
+            break;
+        }
+        it.remove();
+        desistir(p, agora);
+    }
+}
+
+<span class="k">private</span> <span class="k">void</span> desistir(Pedido p, long agora) {
+    <span class="k">if</span> (repete &amp;&amp; !p.repeticao()) {
+        repeticoes.add(<span class="k">new</span> Pedido(proximoId++, p.loja(), p.banco(), agora + 1, true));   <span class="c">// o cliente tenta de novo</span>
+    } else {
+        medidas.perdido(agora);
+    }
+}</code></pre></div>
+  <p>O relatório guarda todas as latências e calcula o percentil sobre elas. Ele não tira a média dos p99 de cada janela, porque percentis não se somam: a média de dois p99 não é o p99 dos dois períodos.</p>
+  <div class="codecol"><span class="file-tag">Medidas.java</span><pre><code>/** A latência no percentil {@code p} (0 a 100) dos pedidos concluídos entre {@code de} e {@code ate}. */
+<span class="k">public</span> int percentil(int de, int ate, double p) {
+    int[] todas = ordenadas(de, ate);
+    <span class="k">if</span> (todas.length == 0) {
+        <span class="k">return</span> 0;
+    }
+    int i = (int) Math.ceil(p / 100 * todas.length) - 1;
+    <span class="k">return</span> todas[Math.max(0, Math.min(todas.length - 1, i))];
+}</code></pre></div>
+  <p>Com o gerador honesto, a rampa mostra o que importa: onde fica o joelho e o que acontece depois dele. A frota única do antes passa de 218 para 80 por segundo quando a carga vai de 100% para 110%, e chega a 0 em 125%. As células do depois param no teto de 260 por segundo. O p99 sobe antes de qualquer perda aparecer. Num degrau de 2 minutos a 110%, nada se perde, porque a fila ainda está enchendo. Em 10 minutos parados a 110%, o p99 chega a 30 s.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>O ambiente não é a produção</h3><p>Outro tamanho de máquina, outro banco de dados, caches frios ou quentes demais, um simulador no lugar do banco parceiro. O teste mostra a forma da curva, e o número exato da capacidade vale para aquele ambiente.</p></div><div class="note warn"><h3>O gerador pode ser o gargalo</h3><p>Se a máquina do teste satura, a taxa cai e o relatório culpa o sistema. No modelo aberto, isso aparece como pedidos que o gerador não conseguiu iniciar. Confira essa contagem antes de ler a latência.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Correção. Um teste de carga com milhões de pedidos raramente acha a transferência executada duas vezes do exemplo 18, porque ele não sorteia falhas de propósito nem verifica invariantes.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Um evento com pico previsível, uma mudança de arquitetura que promete capacidade, um incidente de lentidão que ninguém soube explicar, ou um SLO com percentil que ninguém mediu sob carga.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Cell-based architecture (exemplo 17)</td><td>A plataforma sob teste. O 17 mostrou a falha metaestável num cenário escolhido. Aqui, a rampa mostra quanto de carga a provoca, e o teste sem clientes que repetem não a vê.</td></tr>
+    <tr><td>Deterministic simulation testing (exemplo 18)</td><td>Os dois sorteiam carga com semente. A simulação procura o que dá errado com qualquer tráfego, e o teste de carga mede o que acontece com muito tráfego.</td></tr>
+    <tr><td>Fitness functions (exemplo 06)</td><td>Um p99 máximo no pipeline é uma fitness function de desempenho: o build falha se a característica piorar.</td></tr>
+    <tr><td>Idempotência (exemplo 12)</td><td>O cliente que repete, no teste, precisa mandar a mesma chave. Sem ela, o teste de carga também cria transferências duplicadas.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>As ideias deste exemplo vêm de quem opera sistemas grandes o bastante para que a cauda da latência seja a experiência de muita gente todo dia.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Amazon</span><h3>O SLA no p99,9, não na média</h3>
+      <p><b>Problema:</b> no artigo do Dynamo (2007), os serviços da loja precisavam de uma promessa de latência que valesse para quase todos os clientes.</p>
+      <p><b>Escolha:</b> definir os SLAs internos no percentil 99,9 da latência, medido sob uma taxa de pedidos combinada.</p>
+      <p><b>Por quê:</b> a média esconde justamente os clientes da cauda, e os mais afetados costumam ser os com mais histórico, que muitas vezes são os que mais compram.</p>
+      <p><b>Trade-off:</b> projetar para a cauda custa mais capacidade e mais engenharia do que projetar para a média.</p></div>
+    <div class="case"><span class="who">Google</span><h3>A cauda vira a regra</h3>
+      <p><b>Problema:</b> em "The Tail at Scale" (Dean e Barroso, 2013), um pedido que espera dezenas de servidores fica tão lento quanto o mais lento deles.</p>
+      <p><b>Escolha:</b> medir e atacar a cauda, com técnicas como os pedidos duplicados com atraso (hedged requests), em vez de só baixar a média.</p>
+      <p><b>Por quê:</b> se um servidor tem 1% de respostas lentas, um pedido que espera 100 deles é lento na maioria das vezes.</p>
+      <p><b>Trade-off:</b> duplicar pedidos aumenta a carga, e só funciona com um limite sobre quanto se duplica.</p></div>
+    <div class="case"><span class="who">Azul Systems · Gil Tene</span><h3>Coordinated omission</h3>
+      <p><b>Problema:</b> ferramentas de carga em modelo fechado mostravam latências ótimas para sistemas que paravam por segundos, porque não contavam os pedidos que deixaram de sair durante a parada.</p>
+      <p><b>Escolha:</b> o wrk2, com taxa constante e latência medida a partir de quando o pedido devia sair, e o HdrHistogram, para guardar latências com precisão e sem amostragem.</p>
+      <p><b>Por quê:</b> o mesmo argumento do cenário 1: o relógio tem que começar quando o cliente quis, não quando o gerador conseguiu.</p>
+      <p><b>Trade-off:</b> os números ficam piores, e é preciso convencer quem estava acostumado com os outros.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>k6</td><td class="param"><code>constant-arrival-rate</code>, <code>ramping-arrival-rate</code></td><td>modelo aberto: inicia iterações na taxa pedida, responda o sistema ou não</td><td><code>timeUnit: '1s'</code></td><td>poucos <code>preAllocatedVUs</code>: o k6 não consegue iniciar as iterações e conta em <code>dropped_iterations</code>, e quem não olha essa métrica testa menos carga do que pensa</td></tr>
+      <tr><td>k6</td><td class="param"><code>constant-vus</code>, <code>ramping-vus</code></td><td>modelo fechado: cada VU repete a iteração assim que termina a anterior</td><td>—</td><td>usar para medir latência de uma API pública: é o modelo que esconde a fila</td></tr>
+      <tr><td>k6</td><td class="param"><code>thresholds</code></td><td>o teste termina com erro se o limite for violado</td><td>sem thresholds, o teste passa sempre</td><td>limite na média (<code>avg</code>) em vez de no percentil</td></tr>
+      <tr><td>Gatling</td><td class="param"><code>injectOpen</code>, <code>injectClosed</code></td><td>aberto (usuários por segundo) ou fechado (usuários simultâneos)</td><td>—</td><td>misturar os dois no mesmo cenário, ou ler <code>constantConcurrentUsers</code> como taxa</td></tr>
+      <tr><td>JMeter</td><td class="param">Thread Group, Constant Throughput Timer</td><td>threads que esperam a resposta; o timer só atrasa para segurar a taxa</td><td>—</td><td>achar que o timer garante a taxa: com o sistema lento, as threads ficam presas e a taxa cai igual</td></tr>
+      <tr><td>wrk2</td><td class="param"><code>-R</code></td><td>taxa constante, latência medida de quando o pedido devia sair</td><td>obrigatório</td><td>usar o wrk original, que não tem taxa e sofre de coordinated omission</td></tr>
+      <tr><td>HdrHistogram</td><td class="param"><code>recordValueWithExpectedInterval</code></td><td>preenche as amostras que a espera omitiu</td><td>—</td><td>guardar só percentis por janela e depois tirar a média deles</td></tr>
+      <tr><td>Locust</td><td class="param"><code>users</code>, <code>spawn-rate</code>, <code>wait_time</code></td><td>modelo fechado; <code>constant_throughput</code> mira uma taxa por usuário</td><td>—</td><td>contar com a taxa por usuário quando a resposta demora mais que o intervalo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">Um teste de carga aberto, com limite no percentil</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">rampa.js · k6</span>
+<pre><span class="k">export const</span> options = {
+  scenarios: {
+    rampa: {
+<span class="hl">      executor: 'ramping-arrival-rate',   <span class="c">// aberto</span></span>
+      startRate: 65, timeUnit: '1s',
+      preAllocatedVUs: 500, maxVUs: 2000,
+      stages: [
+        { target: 130, duration: '2m' },
+        { target: 195, duration: '2m' },
+        { target: 260, duration: '2m' },
+        { target: 286, duration: '2m' },
+      ],
+    },
+  },
+  thresholds: {
+<span class="hl">    http_req_duration: ['p(99)&lt;2000'],</span>
+<span class="hl">    dropped_iterations: ['count==0'],  <span class="c">// o gerador deu conta?</span></span>
+  },
+};</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">rampa.js · o cliente que repete</span>
+<pre><span class="k">export default function</span> () {
+  <span class="k">const</span> chave = `${__VU}-${__ITER}`;       <span class="c">// a mesma nas duas</span>
+  <span class="k">for</span> (<span class="k">let</span> tentativa = 0; tentativa &lt; 2; tentativa++) {
+    <span class="k">const</span> r = http.post(URL, corpo(), {
+<span class="hl">      headers: { 'Idempotency-Key': chave },</span>
+      timeout: '30s',                      <span class="c">// o cliente desiste</span>
+    });
+    <span class="k">if</span> (r.status === 201) <span class="k">return</span>;
+  }
+}</pre>
+      <p class="hint">No modelo aberto, uma iteração que repete demora mais e ocupa um VU por mais tempo. É por isso que <code>maxVUs</code> fica bem acima do que a taxa sozinha pediria.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">No dia a dia</h2>
+  <div class="notes">
+    <div class="note"><h3>O SLO antes do teste</h3><p>"p99 abaixo de 2 s a 200 por segundo, sem perdas" é uma frase que o teste pode reprovar. "Ver se aguenta" não é.</p></div>
+    <div class="note"><h3>Ache o joelho, não só o ponto de operação</h3><p>Uma rampa até passar do limite mostra se o sistema degrada (a vazão para no teto) ou colapsa (a vazão cai). Saber qual dos dois vale mais que o número da capacidade.</p></div>
+    <div class="note"><h3>Fique tempo suficiente em cada degrau</h3><p>Acima da capacidade, a fila enche aos poucos. Um degrau de 2 minutos a 110% não perde nada, e 10 minutos perdem. O p99 avisa antes das perdas.</p></div>
+    <div class="note"><h3>Teste o soluço com quem repete</h3><p>Um minuto de banco lento, com os clientes desistindo e repetindo. Se o teste não volta a zero perdas depois que o banco volta, é a falha metaestável, e ela não aparece em nenhuma rampa sem repetição.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Qual a diferença entre modelo aberto e fechado?</summary><p>No fechado, uma população fixa manda o próximo pedido só depois da resposta, então a carga cai quando o sistema fica lento. No aberto, os pedidos chegam numa taxa que não depende do sistema, e quando ele fica lento a fila cresce. Uma API pública é aberta.</p></details>
+    <details><summary>O que é coordinated omission?</summary><p>É quando o gerador de carga espera o sistema e deixa de mandar pedidos durante a lentidão. Os pedidos que não saíram não entram no relatório, e os que saíram tarde aparecem com a latência contada do envio, não de quando deviam sair. O relatório fica muito melhor do que a experiência dos clientes.</p></details>
+    <details><summary>Por que p99 e não a média?</summary><p>A média de 1,21 s do cenário 4 esconde que uma transferência em cada cem esperou 12 s ou mais. Com milhares de clientes por minuto, essa cauda é a experiência de muita gente, e é dela que vêm as reclamações.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como você descobre a capacidade de um sistema?</summary><p>Com uma rampa em modelo aberto, em degraus longos o bastante para a fila mostrar a tendência. A capacidade é onde o p99 sai do SLO, não onde começam os erros. Pela lei de Little, os pedidos em andamento são a taxa vezes a latência, e é isso que dimensiona os workers.</p></details>
+    <details><summary>Teste de carga, de estresse, de pico e de resistência: qual a diferença?</summary><p>De carga: a carga esperada, para conferir o SLO. De estresse: além do limite, para ver como falha. De pico: um salto brusco, para ver a reação do autoscaling e das filas. De resistência (soak): horas na carga normal, para vazamentos e filas que crescem devagar.</p></details>
+    <details><summary>Por que o teste precisa de clientes que repetem?</summary><p>Porque a repetição é o que transforma uma lentidão passageira em queda. No cenário 3, o mesmo minuto de banco lento perde 6.856 transferências sem repetição e o sistema volta. Com repetição, perde 61.841 e não volta.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O teste passou com o dobro da carga, e a produção caiu com 10% a mais. Por quê?</summary>
+      <p>Primeiro suspeito: o teste era fechado, e não chegou a mandar o dobro. Segundo: a produção tem clientes que repetem, e o teste não tinha. Terceiro: os dados e os caches do ambiente de teste não eram os de produção.</p>
+      <p class="fu"><b>Follow-up:</b> "Como você provaria?" Comparando a taxa de chegada real do incidente com a que o teste de fato produziu, e não com a que ele foi configurado para produzir.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no número de usuários virtuais configurados como se fosse a carga.</p></details>
+    <details><summary>O relatório diz p99 de 200 ms, e os clientes reclamam de 5 s. O que você olha?</summary>
+      <p>De onde o relógio começa e quem fica de fora da medição: pedidos que esperaram para sair, timeouts que viram erro e saem do histograma, e retries que o cliente faz e o servidor conta como pedidos novos e rápidos.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a medição é do lado do servidor?" Ela não vê a fila antes do servidor nem o tempo do cliente. Mede-se também do lado do cliente, ou com tempos sintéticos de fora.</p>
+      <p class="pit"><b>Erro comum:</b> tirar a média dos p99 de cada servidor para ter o p99 do sistema.</p></details>
+    <details><summary>Quanta carga testar?</summary>
+      <p>O pico esperado com folga, mais uma rampa até passar do limite para saber como o sistema falha. Mais um soluço de dependência com os clientes repetindo, porque é assim que as quedas costumam começar.</p>
+      <p class="fu"><b>Follow-up:</b> "E se não dá para testar a produção?" O ambiente de teste mostra a forma da curva. O número se confere em produção com tráfego espelhado ou com aumento gradual de carga.</p>
+      <p class="pit"><b>Erro comum:</b> parar no primeiro degrau que passa e chamar esse número de capacidade.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=19
+./mvnw -q compile exec:java -Dexec.args=load-testing</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/testing/load/CargaDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=19</code>.</p>
+  <p class="hint">Cenários: modelo fechado e aberto durante o mesmo incidente; a rampa de 25% a 150% nas duas plataformas; o mesmo soluço com e sem clientes que repetem; e a média contra os percentis. Saída real da demo:</p>
+  <pre class="where">==================================================================================
+1. O modelo fechado esconde a fila: o Boreal atende só 8 por segundo por 2 minutos
+==================================================================================
+  260 usuários virtuais, 1 pedido a cada 2 s cada (fechado) × 130 chegadas por segundo (aberto); plataforma do exemplo 17
+
+  do minuto 2 ao 5                                      fechado           aberto
+  pedidos que o teste devia mandar                       23.400           23.371
+  pedidos que de fato saíram                             18.805           23.371
+  pedidos perdidos (o cliente desistiu)                     333            3.837
+  latência média, do envio                               1,15 s           2,88 s
+  p99, do envio                                             1 s             29 s
+  p99, de quando o pedido devia sair                      120 s             29 s
+
+  o usuário virtual que espera o Boreal não manda o próximo: o teste alivia a carga justo quando o sistema piora
+  e a latência medida do envio não conta o tempo que o pedido esperou para sair (coordinated omission)
+
+============================================================
+2. A rampa: onde está o joelho, e o que acontece depois dele
+============================================================
+  modelo aberto, clientes que desistem em 30 s e repetem uma vez; 2 minutos por degrau; 100% = 260 por segundo
+
+                         antes: frota única                   depois: células
+  carga        vazão/s        p99   perdidos      vazão/s        p99   perdidos
+  25%               65        1 s       0,0%           65        1 s       0,0%
+  50%              129        1 s       0,0%          129        1 s       0,0%
+  75%              194        1 s       0,0%          194        1 s       0,0%
+  90%              229        3 s       0,0%          233        1 s       0,0%
+  100%             218       21 s       0,1%          259        2 s       0,0%
+  110%              80       30 s      23,0%          260       13 s       0,0%
+  125%               0          —      47,7%          260       30 s       0,0%
+  150%               0          —      46,8%          260       30 s       3,9%
+
+  antes, passar do joelho derruba a vazão: o banco piora para todos e as repetições pioram o banco
+  depois, a vazão para no teto: degradação, não colapso
+
+  depois, a 110%, quase nada se perde no degrau: a fila ainda está enchendo, e o primeiro sinal é o p99
+  10 minutos parados em 110%: p99 de 7 s no primeiro minuto e de 30 s no último; 131 perdidos, quase todos no fim
+  10 minutos parados em 125%: 19.388 perdidos, 3.921 só no último minuto
+
+=================================================================================
+3. Clientes que repetem: o mesmo soluço de 1 minuto, com e sem repetição no teste
+=================================================================================
+  antes (frota única) a 60% da capacidade; o Boreal atende só 8 por segundo do minuto 2 ao 3
+
+                                                      sem repetição    com repetição
+  pedidos perdidos no total                                   6.856           61.841
+  perdidos nos últimos 3 minutos                                  0           28.065
+  o teste voltou a ver zero perdas                     130 s depois   não, até o fim
+
+  sem repetição, o teste vê um soluço e conclui que o sistema se recupera sozinho
+  com os clientes repetindo, como os de verdade, o mesmo soluço deixa a plataforma caída: a falha metaestável do exemplo 17
+
+=============================================================================================
+4. A média engana: depois (células) a 50% da capacidade, com 20 s de Boreal lento no minuto 5
+=============================================================================================
+  média 1,21 s · p50 1 s · p90 1 s · p99 12 s · p99,9 18 s · máximo 22 s
+    1 s           76.333  ████████████████████████████████████████
+    2 s               82  █
+    3 a 5 s          244  █
+    6 a 10 s         403  █
+    11 a 30 s        882  █
+  perdidos: 0 de 78.165
+  a média diz 1,21 s e nada se perdeu; uma transferência em cem esperou 12 s ou mais, e é dessa que o cliente reclama</pre>
+</section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const BANCOS = ["Aurora", "Boreal", "Cerrado"], CAP = { Aurora: 120, Boreal: 80, Cerrado: 60 }, POR_LOJA = { Aurora: 3, Boreal: 2, Cerrado: 1.5 };
+  const PRAZO = 30, DUR = 600, LIMITE = 5, LOJAS = 40, REPETICOES = 3, INC = [120, 240];
+  const cfg = { m: "fechado", l: "envio", r: "0", p: "depois", c: "50", i: "1" };
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+
+  // os bancos: o modelo de capacidade do exemplo 17
+  function mundo(incidente) {
+    const r = rng(19);
+    const w = { r, sortear: p => p > 0 && r() < p, ate: n => n <= 0 ? 0 : Math.floor(r() * (n + 1)) };
+    w.cap = (b, t) => (incidente && b === "Boreal" && t >= INC[0] && t < INC[1]) ? 8 : CAP[b];
+    w.enviar = (porBanco, t) => {
+      for (const b of BANCOS) {
+        const ch = porBanco[b] || [], n = ch.length, cap = w.cap(b, t);
+        const at = n <= cap ? n : Math.floor(cap * cap / n);
+        let ok = ch;
+        if (at < n) { ok = ch.slice(); for (let i = ok.length - 1; i > 0; i--) { const j = Math.floor(w.r() * (i + 1)); [ok[i], ok[j]] = [ok[j], ok[i]]; } ok = ok.slice(0, at); }
+        const s = new Set(ok);
+        ch.forEach(x => { x.atendida = s.has(x); x.termina = t + (x.atendida ? 1 : LIMITE); });
+      }
+    };
+    return w;
+  }
+
+  function medidas() {
+    const m = { env: new Int32Array(DUR), conc: new Int32Array(DUR), perd: new Int32Array(DUR), lat: Array.from({ length: DUR / 10 }, () => new Int32Array(DUR + 1)) };
+    m.enviado = t => m.env[t]++;
+    m.concluido = (t, l) => { m.conc[t]++; m.lat[Math.floor(t / 10)][Math.min(l, DUR)]++; };
+    m.perdido = t => m.perd[t]++;
+    return m;
+  }
+  const soma = (a, de = 0, ate = a.length) => { let s = 0; for (let i = de; i < ate; i++) s += a[i]; return s; };
+  function hist(m, b0, b1) { const h = new Int32Array(DUR + 1); let n = 0; for (let b = b0; b < b1; b++) for (let l = 0; l <= DUR; l++) { h[l] += m.lat[b][l]; n += m.lat[b][l]; } return [h, n]; }
+  function percentil(m, b0, b1, p) {
+    const [h, n] = hist(m, b0, b1); if (!n) return null;
+    const alvo = Math.max(1, Math.ceil(p / 100 * n)); let acc = 0;
+    for (let l = 0; l <= DUR; l++) { acc += h[l]; if (acc >= alvo) return l; }
+    return DUR;
+  }
+  function media(m) { const [h, n] = hist(m, 0, DUR / 10); let s = 0; for (let l = 0; l <= DUR; l++) s += l * h[l]; return n ? s / n : null; }
+
+  // o gerador aberto: chegadas sorteadas antes, latência desde a chegada, desiste em 30 s e talvez repita
+  function aberto(w, pct, repete) {
+    const agenda = [], m = medidas(), abertos = new Map(); let id = 0, rep = [], previstos = 0;
+    for (let t = 0; t < DUR; t++) {
+      const chegam = [];
+      for (let l = 1; l <= LOJAS; l++) for (const b of BANCOS) {
+        const taxa = POR_LOJA[b] * pct / 100, n = Math.floor(taxa) + (w.sortear(taxa - Math.floor(taxa)) ? 1 : 0);
+        for (let k = 0; k < n; k++) chegam.push({ id: id++, loja: l, banco: b, chegou: t, rep: false });
+      }
+      previstos += chegam.length; agenda.push(chegam);
+    }
+    const desistir = (p, t) => { if (repete && !p.rep) rep.push({ id: id++, loja: p.loja, banco: p.banco, chegou: t + 1, rep: true }); else m.perdido(t); };
+    return {
+      m, previstos,
+      chegando(t) { const ch = rep.concat(agenda[t]); rep = []; ch.forEach(p => { abertos.set(p.id, p); m.enviado(t); }); return ch; },
+      concluido(p, t) { if (abertos.delete(p.id)) m.concluido(t, t - p.chegou); },
+      falhou(p, t) { if (abertos.delete(p.id)) desistir(p, t); },
+      vencer(t) { for (const [k, p] of abertos) { if (p.chegou + PRAZO > t) break; abertos.delete(k); desistir(p, t); } }
+    };
+  }
+
+  // o gerador fechado: usuários virtuais que esperam a resposta; duas medidas, do envio e do previsto
+  function fechado(pct) {
+    const us = [], m = medidas(), mp = medidas(), dono = new Map(); let id = 0, i = 0, previstos = 0;
+    for (const b of BANCOS) for (let k = 0; k < Math.round(2 * CAP[b] * pct / 100); k++, i++) us.push({ loja: (i % LOJAS) + 1, banco: b, previsto: i % 2, fase: i % 2, emVoo: null });
+    const perder = (u, t) => { dono.delete(u.emVoo.id); u.emVoo = null; m.perdido(t); mp.perdido(t); };
+    return {
+      m, mp, get previstos() { return previstos; },
+      chegando(t) {
+        const novos = [];
+        for (const u of us) {
+          if (t % 2 === u.fase) previstos++;
+          if (u.emVoo || u.previsto > t) continue;
+          const p = { id: id++, loja: u.loja, banco: u.banco, chegou: t, previsto: u.previsto, rep: false };
+          u.emVoo = p; dono.set(p.id, u); u.previsto += 2; novos.push(p); m.enviado(t); mp.enviado(t);
+        }
+        return novos;
+      },
+      concluido(p, t) { const u = dono.get(p.id); if (!u) return; dono.delete(p.id); u.emVoo = null; m.concluido(t, t - p.chegou); mp.concluido(t, t - p.previsto); },
+      falhou(p, t) { const u = dono.get(p.id); if (u) perder(u, t); },
+      vencer(t) { for (const u of us) if (u.emVoo && u.emVoo.chegou + PRAZO <= t) perder(u, t); }
+    };
+  }
+
+  // antes: 260 trabalhadores, uma fila, repete na hora, atende vencidos
+  function antes(w, g) {
+    let fila = [], ini = 0, emVoo = [];
+    for (let t = 0; t < DUR; t++) {
+      g.chegando(t).forEach(p => fila.push({ p, rep: 0 }));
+      const seguem = [];
+      for (const x of emVoo) {
+        if (x.termina > t) { seguem.push(x); continue; }
+        if (x.atendida) g.concluido(x.p, t);
+        else if (x.rep < REPETICOES) { x.rep++; fila.push(x); }
+        else g.falhou(x.p, t);
+      }
+      emVoo = seguem;
+      const porBanco = {};
+      let livres = 260 - emVoo.length;
+      while (livres-- > 0 && ini < fila.length) { const x = fila[ini++]; emVoo.push(x); (porBanco[x.p.banco] = porBanco[x.p.banco] || []).push(x); }
+      if (ini > 50000) { fila = fila.slice(ini); ini = 0; }
+      w.enviar(porBanco, t);
+      g.vencer(t);
+    }
+  }
+
+  function disjuntor() {
+    const j = new Map(); let estado = "F", ate = 0, emVoo = 0, enviadas = false;
+    const abrir = t => { estado = "A"; ate = t + 10; };
+    return {
+      permite(t) { if (estado === "A" && t >= ate) { estado = "M"; enviadas = false; } return estado === "F" ? Infinity : estado === "A" ? 0 : (enviadas ? 0 : 3); },
+      enviadas(n) { if (estado === "M" && n > 0) { enviadas = true; emVoo = n; } },
+      resultado(ok, t) {
+        if (estado === "A") return;
+        if (estado === "M") { if (!ok) abrir(t); else if (--emVoo === 0) { estado = "F"; j.clear(); } return; }
+        const s = j.get(t) || [0, 0]; s[0]++; if (!ok) s[1]++; j.set(t, s);
+        let tot = 0, f = 0; for (const [k, v] of j) { if (t - k >= 10) j.delete(k); else { tot += v[0]; f += v[1]; } }
+        if (tot >= 20 && f * 2 >= tot) abrir(t);
+      }
+    };
+  }
+
+  // depois: 4 células, compartimento por banco, disjuntor, espera com orçamento, descarta vencidos
+  function depois(w, g) {
+    const n = 4;
+    const celulas = Array.from({ length: n }, () => Object.fromEntries(BANCOS.map(b => [b, { b, trab: CAP[b] / n, fila: [], esperando: [], emVoo: [], dj: disjuntor(), fichas: 10 }])));
+    for (let t = 0; t < DUR; t++) {
+      g.chegando(t).forEach(p => { const cp = celulas[(p.loja - 1) % n][p.banco]; cp.fila.push({ p, rep: 0 }); cp.fichas = Math.min(10, cp.fichas + 0.1); });
+      for (const cel of celulas) for (const cp of Object.values(cel)) {
+        const seguem = [];
+        for (const x of cp.emVoo) {
+          if (x.termina > t) { seguem.push(x); continue; }
+          cp.dj.resultado(x.atendida, t);
+          if (x.atendida) g.concluido(x.p, t);
+          else if (x.rep < REPETICOES && cp.fichas >= 1) { cp.fichas -= 1; const e = 2 ** (x.rep + 1); x.libera = t + e + w.ate(e); x.rep++; cp.esperando.push(x); }
+          else g.falhou(x.p, t);
+        }
+        cp.emVoo = seguem;
+        const prontas = cp.esperando.filter(x => x.libera <= t).sort((a, b) => a.p.chegou - b.p.chegou);
+        if (prontas.length) { cp.esperando = cp.esperando.filter(x => x.libera > t); cp.fila = prontas.concat(cp.fila); }
+      }
+      const porBanco = {};
+      for (const cel of celulas) for (const cp of Object.values(cel)) {
+        cp.fila = cp.fila.filter(x => x.p.chegou + PRAZO > t);
+        let vagas = Math.min(cp.trab - cp.emVoo.length, cp.dj.permite(t)), env = 0, k = 0;
+        const lista = porBanco[cp.b] = porBanco[cp.b] || [];
+        while (vagas-- > 0 && k < cp.fila.length) { const x = cp.fila[k++]; cp.emVoo.push(x); lista.push(x); env++; }
+        cp.fila = k ? cp.fila.slice(k) : cp.fila;
+        cp.dj.enviadas(env);
+      }
+      w.enviar(porBanco, t);
+      g.vencer(t);
+    }
+  }
+
+  const fmt = x => x.toLocaleString("pt-BR");
+  const seg = x => x === null ? "—" : fmt(x) + " s";
+  function rodar(modelo, repete) {
+    const w = mundo(cfg.i === "1"), pct = Number(cfg.c);
+    const g = modelo === "fechado" ? fechado(pct) : aberto(w, pct, repete);
+    (cfg.p === "antes" ? antes : depois)(w, g);
+    return g;
+  }
+  function resumo(g, m) {
+    const env = soma(m.env), conc = soma(m.conc), perd = soma(m.perd);
+    return { env, conc, perd, previstos: g.previstos, vz: conc / DUR, med: media(m), p50: percentil(m, 0, DUR / 10, 50), p99: percentil(m, 0, DUR / 10, 99), p999: percentil(m, 0, DUR / 10, 99.9), max: percentil(m, 0, DUR / 10, 100) };
+  }
+  const bins = m => Array.from({ length: DUR / 10 }, (_, b) => soma(m.conc, b * 10, b * 10 + 10) / 10);
+  const p99s = m => Array.from({ length: DUR / 10 }, (_, b) => percentil(m, b, b + 1, 99));
+
+  function grafico(el, valores, max, rotulo, classe) {
+    let s = cfg.i === "1" ? '<rect class="faixa" x="' + INC[0] + '" y="16" width="' + (INC[1] - INC[0]) + '" height="48"/>' : "";
+    valores.forEach((v, i) => { if (v) { const h = Math.max(1.5, 48 * Math.min(v, max) / max); s += '<rect class="' + classe(v) + '" x="' + (i * 10 + 1) + '" y="' + (64 - h) + '" width="8" height="' + h + '"/>'; } });
+    s += '<line class="eixo" x1="0" y1="64.5" x2="600" y2="64.5"/><text x="0" y="12">' + rotulo + '</text>';
+    [0, 2, 4, 6, 8, 10].forEach(mm => s += '<text x="' + Math.min(mm * 60, 590) + '" y="88" text-anchor="' + (mm === 0 ? "start" : mm === 10 ? "end" : "middle") + '">' + mm + (mm === 10 ? " min" : "") + '</text>');
+    el.innerHTML = s;
+  }
+
+  function render() {
+    for (const [k, attr] of [["m", "data-m"], ["l", "data-l"], ["r", "data-r"], ["p", "data-p"], ["c", "data-c"], ["i", "data-i"]])
+      document.querySelectorAll("[" + attr + "]").forEach(b => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === cfg[k])));
+    const fech = cfg.m === "fechado";
+    document.querySelectorAll("[data-l]").forEach(b => b.disabled = !fech);
+    document.querySelectorAll("[data-r]").forEach(b => b.disabled = fech);
+    const pct = Number(cfg.c), taxa = Math.round(260 * pct / 100);
+    $("descricao").textContent = (fech
+      ? "Teste fechado: " + 2 * taxa + " usuários virtuais, um pedido a cada 2 s cada, cada um esperando a resposta anterior. Latência " + (cfg.l === "envio" ? "do envio." : "de quando o pedido devia sair.")
+      : "Teste aberto: " + taxa + " chegadas por segundo, responda a plataforma ou não. Latência da chegada. Os clientes " + (cfg.r === "1" ? "desistem em 30 s e repetem uma vez." : "desistem em 30 s e não repetem.")) +
+      " Clientes de verdade: " + taxa + " chegadas por segundo, que desistem em 30 s e repetem uma vez.";
+    const gt = rodar(cfg.m, cfg.r === "1"), gr = rodar("aberto", true);
+    const mt = fech && cfg.l === "previsto" ? gt.mp : gt.m, mr = gr.m;
+    const T = resumo(gt, mt), R = resumo(gr, mr);
+    const vzMax = Math.max(100, ...bins(mt), ...bins(mr));
+    const pT = p99s(mt), pR = p99s(mr), pMax = Math.max(30, ...pT, ...pR);
+    for (const [k, S, m, ps] of [["t", T, mt, pT], ["r", R, mr, pR]]) {
+      $(k + "-big").textContent = "p99: " + seg(S.p99) + " · média: " + (S.med === null ? "—" : S.med.toFixed(2).replace(".", ",") + " s") + "\nperdidos: " + fmt(S.perd) + " de " + fmt(S.previstos);
+      grafico($(k + "-vz"), bins(m), vzMax, "concluídas/s, até " + Math.round(vzMax), () => "vz");
+      grafico($(k + "-p99"), ps, pMax, "p99, até " + pMax + " s", v => v >= 30 ? "p99 alto" : "p99");
+      $(k + "-kv").innerHTML = "<dt>pedidos previstos</dt><dd>" + fmt(S.previstos) + "</dd><dt>pedidos que saíram</dt><dd>" + fmt(S.env) + (S.env > S.previstos ? " (com as repetições)" : "") + "</dd>" +
+        "<dt>vazão</dt><dd>" + Math.round(S.vz) + " por segundo</dd><dt>p50 · p99 · p99,9 · máx</dt><dd>" + [S.p50, S.p99, S.p999, S.max].map(seg).join(" · ") + "</dd>";
+    }
+    const v = $("verdict");
+    const igual = T.p99 === R.p99 && Math.abs(T.perd - R.perd) <= Math.max(10, R.perd * 0.05) && Math.abs(T.env - R.env) <= Math.max(10, R.env * 0.05);
+    if (igual) {
+      v.className = R.perd || (R.p99 || 0) >= 10 ? "verdict bad" : "verdict ok";
+      v.textContent = "✓ O teste mede o que os clientes sentem: p99 de " + seg(R.p99) + " e " + fmt(R.perd) + " perdidos" + (R.perd || (R.p99 || 0) >= 10 ? ". E o que eles sentem é ruim: o teste encontrou o problema." : ".");
+      return;
+    }
+    v.className = "verdict bad";
+    let porque = "";
+    if (fech && cfg.l === "envio") porque = " O usuário virtual parou de mandar enquanto esperava, e o relógio só começou no envio.";
+    else if (fech) porque = " Contar de quando o pedido devia sair mostra a espera escondida, mas o teste ainda mandou " + fmt(T.env) + " pedidos, e os clientes mandaram " + fmt(R.env) + ".";
+    else porque = " Falta o cliente que repete: é ele que transforma a lentidão em queda.";
+    v.textContent = "💥 O teste relata p99 de " + seg(T.p99) + " e " + fmt(T.perd) + " perdidos. Os clientes sentiram p99 de " + seg(R.p99) + " e " + fmt(R.perd) + " perdidos." + porque;
+  }
+
+  for (const [k, attr] of [["m", "data-m"], ["l", "data-l"], ["r", "data-r"], ["p", "data-p"], ["c", "data-c"], ["i", "data-i"]])
+    document.querySelectorAll("[" + attr + "]").forEach(b => b.addEventListener("click", () => { cfg[k] = b.getAttribute(attr); render(); }));
+  render();
+})();
+</script>
+</html>
