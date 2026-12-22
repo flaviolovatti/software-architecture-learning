@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cell-based architecture com hot connector e retry storm · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 10px; white-space: pre-line; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 10px 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+.lojas { display: grid; grid-template-columns: 4.2em repeat(10, minmax(0, 1fr)); gap: 3px; align-items: center; }
+.lojas .rot { font: .66rem var(--font-mono); color: var(--muted); }
+.lojas .q { aspect-ratio: 1; border-radius: 3px; font: .58rem var(--font-mono); display: grid; place-items: center; border: 1px solid; }
+.q0 { background: var(--ok-soft); border-color: var(--ok) !important; color: var(--ok); }
+.q1 { background: var(--warn-soft); border-color: var(--warn) !important; color: var(--warn); }
+.q2 { background: var(--bad-soft); border-color: var(--bad) !important; color: var(--bad); }
+.tl { width: 100%; height: auto; display: block; margin-top: 10px; }
+.tl .barra { fill: var(--bad); } .tl .faixa { fill: var(--warn-soft); } .tl .eixo { stroke: var(--line); } .tl text { font: 16px var(--font-mono); fill: var(--muted); }
+.legenda { font-size: .78rem; color: var(--muted); margin: 6px 0 0; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html" aria-current="page">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 17</span>
+  <h1>Cell-based architecture com hot connector e retry storm</h1>
+  <p class="lede">Uma plataforma que fala com vários bancos falha de três jeitos clássicos. Um banco fica lento e prende os trabalhadores de todos (o conector quente). As repetições sobrecarregam o banco, que fica pior, e a plataforma não volta sozinha mesmo depois que o banco volta (a tempestade de repetições). E um problema de uma loja ou de uma versão nova atinge todas as lojas. A resposta tem camadas: células que dividem as lojas, compartimentos por banco dentro de cada célula, repetições com orçamento e implantação célula por célula.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">40 lojas, 3 bancos, 10 minutos</h2>
+  <p class="hint">Cada quadrado é uma loja; a cor é quanto ela perdeu. As barras mostram, a cada 10 s, quantas vezes alguma loja desistiu de um pedido. Os mesmos pedidos chegam às duas versões. Desligue as defesas do depois uma a uma: com o Boreal caindo, a que mais pesa é descartar vencidos.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">O que acontece</span>
+    <div class="seg" id="cenarios">
+      <button data-c="normal" aria-pressed="false">Dia normal</button>
+      <button data-c="quente" aria-pressed="false">Boreal lento por 5 min</button>
+      <button data-c="tempestade" aria-pressed="true">Boreal cai por 2 min</button>
+      <button data-c="loja" aria-pressed="false">Loja quente</button>
+      <button data-c="v2" aria-pressed="false">Versão ruim</button>
+    </div></div>
+  <div><span class="group-label">Defesas do depois</span>
+    <div class="seg" id="defesas">
+      <button data-d="celulas" aria-pressed="true">4 células</button>
+      <button data-d="disjuntor" aria-pressed="true">Disjuntor</button>
+      <button data-d="orcamento" aria-pressed="true">Espera e orçamento</button>
+      <button data-d="vencidos" aria-pressed="true">Descartar vencidos</button>
+    </div></div>
+</div>
+<p class="hint" id="descricao" style="margin:0"></p>
+<div class="board">
+  <div class="card"><h3>Antes: uma frota, uma fila</h3>
+    <p class="state-big" id="b-big"></p>
+    <div class="lojas" id="b-lojas"></div>
+    <svg class="tl" id="b-tl" viewBox="0 0 600 92" role="img" aria-label="Desistências das lojas no antes, a cada 10 segundos"></svg>
+    <dl class="kv" id="b-kv"></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3 id="a-titulo">Depois: células e compartimentos</h3>
+    <p class="state-big" id="a-big"></p>
+    <div class="lojas" id="a-lojas"></div>
+    <svg class="tl" id="a-tl" viewBox="0 0 600 92" role="img" aria-label="Desistências das lojas no depois, a cada 10 segundos"></svg>
+    <dl class="kv" id="a-kv"></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<p class="legenda">Loja: <span class="q0" style="padding:0 6px;border:1px solid;border-radius:3px">até 1% perdido</span> <span class="q1" style="padding:0 6px;border:1px solid;border-radius:3px">até 10%</span> <span class="q2" style="padding:0 6px;border:1px solid;border-radius:3px">mais de 10%</span> · faixa amarela nas barras: o incidente.</p>
+<div class="verdict" id="verdict"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: uma frota, uma fila, repetição na hora</h2>
+  <p>Uma frota de 260 trabalhadores atende uma fila só, de todas as lojas e todos os bancos. Cada trabalhador faz uma chamada por vez: 1 s quando o banco responde, 5 s quando ele não responde (o tempo-limite). Quem não teve resposta volta para o fim da fila na hora, até 3 vezes. A fila é atendida na ordem, mesmo que a loja já tenha desistido. Com tudo normal, a frota usa metade do que tem, e parece que sobra. O que dá errado:</p>
+  <ul>
+    <li><b>Conector quente.</b> O Boreal fica lento. Cada chamada a ele prende um trabalhador por 5 s em vez de 1. Em segundos, a frota inteira está esperando o Boreal, e as transferências pelo Aurora e pelo Cerrado esperam na mesma fila até a loja desistir.</li>
+    <li><b>Tempestade de repetições.</b> Cada timeout vira mais chamadas, e a loja que desiste repete o pedido. Acima da capacidade, o banco não recusa só o excedente: ele piora para todos. Mais repetições, menos respostas, mais repetições.</li>
+    <li><b>Não volta sozinha.</b> Quando o banco volta, a fila está cheia de pedidos que as lojas já abandonaram, e de repetições deles. A frota gasta o tempo concluindo trabalho que ninguém espera, e os pedidos novos vencem na fila. É uma <b>falha metaestável</b>: o gatilho acabou, e o que mantém a plataforma caída é ela mesma.</li>
+    <li><b>Raio de impacto total.</b> Um pico de uma loja, ou uma versão com defeito, atinge as 40 lojas, porque tudo passa pelo mesmo lugar.</li>
+  </ul>
+  <div class="codecol"><span class="file-tag">ANTES · PoolCompartilhado.java</span><pre><code><span class="k">private</span> <span class="k">static</span> <span class="k">final</span> int TRABALHADORES = 260;      <span class="c">// os mesmos 260 das quatro células do depois</span>
+<span class="k">private</span> <span class="k">static</span> <span class="k">final</span> int REPETICOES = 3;
+
+<span class="k">private</span> <span class="k">final</span> Deque&lt;Tentativa&gt; fila = <span class="k">new</span> ArrayDeque&lt;&gt;();
+<span class="k">private</span> <span class="k">final</span> List&lt;Tentativa&gt; emVoo = <span class="k">new</span> ArrayList&lt;&gt;();
+<span class="k">private</span> Versao versao = Versao.V1;
+
+<span class="k">public</span> <span class="k">void</span> implantar(Versao nova) {
+    versao = nova;                                  <span class="c">// na frota inteira, de uma vez</span>
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> receber(Pedido pedido) {
+    fila.addLast(<span class="k">new</span> Tentativa(pedido));
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> segundo(long agora) {
+    <span class="k">for</span> (Iterator&lt;Tentativa&gt; it = emVoo.iterator(); it.hasNext(); ) {
+        Tentativa t = it.next();
+        <span class="k">if</span> (t.terminaEm() &gt; agora) {
+            continue;
+        }
+        it.remove();
+        <span class="k">if</span> (t.atendida()) {
+            lojas.concluido(t.pedido(), agora);
+        } else <span class="k">if</span> (t.repeticoes() &lt; REPETICOES) {
+            t.repetir(agora);                       <span class="c">// na hora, sem espera, seja qual for o erro</span>
+            fila.addLast(t);
+        } else {
+            lojas.falhou(t.pedido(), agora);
+        }
+    }
+    Map&lt;String, List&lt;Tentativa&gt;&gt; chamadas = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    int livres = TRABALHADORES - emVoo.size();
+    while (livres-- &gt; 0 &amp;&amp; !fila.isEmpty()) {
+        Tentativa t = fila.poll();                  <span class="c">// quem estiver na frente: qualquer banco, mesmo vencido</span>
+        emVoo.add(t);
+        <span class="k">if</span> (versao.quebra(t.banco())) {
+            t.recusadaAqui(agora);
+        } else {
+            chamadas.computeIfAbsent(t.banco(), b -&gt; <span class="k">new</span> ArrayList&lt;&gt;()).add(t);
+        }
+    }
+    Chamadas.enviar(sim, chamadas, agora);
+}</code></pre></div>
+  <p class="hint">O simulador da trilha ganhou a capacidade de cada banco (<code>ApiSobCarga</code>): Aurora 120, Boreal 80 e Cerrado 60 chamadas por segundo. Acima disso, o banco atende <code>capacidade² / chamadas</code>, e quem não é atendido espera os 5 s do tempo-limite. O cenário pode derrubar a capacidade por um período: é o banco lento.</p>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Células que só se encontram no banco</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 360" role="img" aria-label="Um roteador manda cada loja para uma de quatro células. Cada célula é uma cópia completa da plataforma, com dez lojas e trabalhadores separados por banco: 30 para o Aurora, 20 para o Boreal e 15 para o Cerrado. As quatro células chamam os mesmos três bancos, que são o único recurso compartilhado. A célula 0 recebe as versões novas primeiro.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <rect x="270" y="8" width="240" height="52" rx="12" class="box-accent"/>
+  <text x="390" y="31" text-anchor="middle" class="t-title">Roteador de células</text><text x="390" y="49" text-anchor="middle" class="t-small">tabela fixa: loja → célula</text>
+  <path d="M390 60 V78 H97 V98" class="edge" marker-end="url(#ar)"/><path d="M390 78 H292 V98" class="edge" marker-end="url(#ar)"/>
+  <path d="M390 78 H487 V98" class="edge" marker-end="url(#ar)"/><path d="M390 78 H682 V98" class="edge" marker-end="url(#ar)"/>
+
+  <rect x="10" y="100" width="175" height="132" rx="12" class="box-ok"/>
+  <text x="97" y="122" text-anchor="middle" class="t-title">Célula 0</text><text x="97" y="139" text-anchor="middle" class="t-small">lojas 01 05 09 … 37</text>
+  <rect x="20" y="150" width="155" height="22" rx="6" class="box-soft"/><text x="97" y="165" text-anchor="middle" class="t-small">Aurora · 30</text>
+  <rect x="20" y="176" width="155" height="22" rx="6" class="box-soft"/><text x="97" y="191" text-anchor="middle" class="t-small">Boreal · 20</text>
+  <rect x="20" y="202" width="155" height="22" rx="6" class="box-soft"/><text x="97" y="217" text-anchor="middle" class="t-small">Cerrado · 15</text>
+
+  <rect x="205" y="100" width="175" height="132" rx="12" class="box-soft"/>
+  <text x="292" y="122" text-anchor="middle" class="t-title">Célula 1</text><text x="292" y="139" text-anchor="middle" class="t-small">lojas 02 06 10 … 38</text>
+  <rect x="215" y="150" width="155" height="22" rx="6" class="box-soft"/><text x="292" y="165" text-anchor="middle" class="t-small">Aurora · 30</text>
+  <rect x="215" y="176" width="155" height="22" rx="6" class="box-soft"/><text x="292" y="191" text-anchor="middle" class="t-small">Boreal · 20</text>
+  <rect x="215" y="202" width="155" height="22" rx="6" class="box-soft"/><text x="292" y="217" text-anchor="middle" class="t-small">Cerrado · 15</text>
+
+  <rect x="400" y="100" width="175" height="132" rx="12" class="box-soft"/>
+  <text x="487" y="122" text-anchor="middle" class="t-title">Célula 2</text><text x="487" y="139" text-anchor="middle" class="t-small">lojas 03 07 11 … 39</text>
+  <rect x="410" y="150" width="155" height="22" rx="6" class="box-soft"/><text x="487" y="165" text-anchor="middle" class="t-small">Aurora · 30</text>
+  <rect x="410" y="176" width="155" height="22" rx="6" class="box-soft"/><text x="487" y="191" text-anchor="middle" class="t-small">Boreal · 20</text>
+  <rect x="410" y="202" width="155" height="22" rx="6" class="box-soft"/><text x="487" y="217" text-anchor="middle" class="t-small">Cerrado · 15</text>
+
+  <rect x="595" y="100" width="175" height="132" rx="12" class="box-soft"/>
+  <text x="682" y="122" text-anchor="middle" class="t-title">Célula 3</text><text x="682" y="139" text-anchor="middle" class="t-small">lojas 04 08 12 … 40</text>
+  <rect x="605" y="150" width="155" height="22" rx="6" class="box-soft"/><text x="682" y="165" text-anchor="middle" class="t-small">Aurora · 30</text>
+  <rect x="605" y="176" width="155" height="22" rx="6" class="box-soft"/><text x="682" y="191" text-anchor="middle" class="t-small">Boreal · 20</text>
+  <rect x="605" y="202" width="155" height="22" rx="6" class="box-soft"/><text x="682" y="217" text-anchor="middle" class="t-small">Cerrado · 15</text>
+
+  <text x="97" y="250" text-anchor="middle" class="t-small">recebe a versão nova primeiro</text>
+  <path d="M97 256 V276 M292 232 V276 M487 232 V276 M682 232 V276 M97 276 H682" class="edge-dash"/>
+  <path d="M180 276 V298" class="edge-dash" marker-end="url(#ar)"/><path d="M390 276 V298" class="edge-dash" marker-end="url(#ar)"/><path d="M600 276 V298" class="edge-dash" marker-end="url(#ar)"/>
+  <rect x="95" y="300" width="170" height="48" rx="12" class="box-soft"/><text x="180" y="321" text-anchor="middle" class="t-title">Aurora</text><text x="180" y="338" text-anchor="middle" class="t-small">120 por segundo</text>
+  <rect x="305" y="300" width="170" height="48" rx="12" class="box-soft"/><text x="390" y="321" text-anchor="middle" class="t-title">Boreal</text><text x="390" y="338" text-anchor="middle" class="t-small">80 por segundo</text>
+  <rect x="515" y="300" width="170" height="48" rx="12" class="box-soft"/><text x="600" y="321" text-anchor="middle" class="t-title">Cerrado</text><text x="600" y="338" text-anchor="middle" class="t-small">60 por segundo</text>
+</svg>
+</div><figcaption>Cada célula é uma cópia completa da plataforma, com 10 lojas, e não compartilha fila, trabalhador nem versão com as outras. O que elas compartilham são os bancos, e por isso cada compartimento tem o tamanho da parte da célula no banco: o Aurora atende 120 por segundo, então cada célula tem 30 trabalhadores para ele. São os mesmos 260 trabalhadores do antes, divididos.</figcaption></figure>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Peça</th><th>Segura o quê</th><th>Não segura</th></tr></thead><tbody>
+    <tr><td>Compartimento por banco (bulkhead)</td><td>Um banco lento só prende os trabalhadores dele.</td><td>As lojas daquele banco: sem o Boreal, quem precisa do Boreal perde.</td></tr>
+    <tr><td>Célula</td><td>Um pico de uma loja ou uma versão ruim ficam nas 10 lojas da célula.</td><td>Um banco fora: ele é o mesmo para todas as células.</td></tr>
+    <tr><td>Tamanho pela parte do banco</td><td>A soma das células nunca passa da capacidade combinada com o banco.</td><td>O banco que piora sozinho, abaixo do combinado.</td></tr>
+    <tr><td>Disjuntor</td><td>Com o banco sem responder, parar de chamar: menos carga em cima dele, e um sinal claro de que caiu.</td><td>Pedidos: com o compartimento do tamanho certo, quase não muda quantos se perdem.</td></tr>
+    <tr><td>Espera e orçamento de repetições</td><td>As repetições ficam em cerca de 10% das chamadas, e chegam espalhadas. Pesa quando há mais de uma camada repetindo, ou quando o compartimento é maior do que o banco aguenta.</td><td>O pedido que precisava da repetição e ficou sem ficha.</td></tr>
+    <tr><td>Descartar vencidos</td><td>Não gastar o banco com pedidos de que a loja já desistiu. É o que tira a plataforma do estado metaestável.</td><td>—</td></tr>
+    <tr><td>Implantação em ondas</td><td>Uma versão ruim atinge uma célula por 30 s, e volta sozinha.</td><td>O defeito que só aparece com a carga de todas as células.</td></tr>
+  </tbody></table></div>
+  <p class="hint">No simulador, o compartimento já limita quanto cada célula manda ao banco. Por isso, desligar o disjuntor ou o orçamento muda pouco nas perdas, e muda as chamadas. Desligar o descarte de vencidos devolve o Boreal ao estado metaestável: ele volta, e as lojas dele seguem sem ser atendidas até o fim.</p>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: cada banco, em cada célula, com as próprias defesas</h2>
+  <p>O compartimento é um banco dentro de uma célula. Ao colher o que terminou, um erro nosso (a versão nova recusou antes de chamar) não é repetido e não conta contra o banco. Uma resposta que não veio é repetida só com ficha do orçamento e depois de uma espera que dobra a cada vez, com um sorteio por cima, para as repetições de todo mundo não chegarem juntas. Ao escolher quem vai ao banco, o compartimento descarta quem já passou do prazo, e respeita os trabalhadores livres e o disjuntor.</p>
+  <div class="codecol"><span class="file-tag">Compartimento.java</span><pre><code>/** O que terminou: concluir, repetir com espera e orçamento, ou desistir e avisar a loja. */
+<span class="k">void</span> colher(long agora) {
+    <span class="k">for</span> (Iterator&lt;Tentativa&gt; it = emVoo.iterator(); it.hasNext(); ) {
+        Tentativa t = it.next();
+        <span class="k">if</span> (t.terminaEm() &gt; agora) {
+            continue;
+        }
+        it.remove();
+        tentativas.registrar(agora, t.erroNosso());
+        <span class="k">if</span> (t.erroNosso()) {
+            lojas.falhou(t.pedido(), agora);            <span class="c">// repetir não conserta, e o banco não tem culpa</span>
+            continue;
+        }
+        disjuntor.resultado(t.atendida(), agora);
+        <span class="k">if</span> (t.atendida()) {
+            lojas.concluido(t.pedido(), agora);
+        } else <span class="k">if</span> (t.repeticoes() &lt; REPETICOES &amp;&amp; orcamento.gastar()) {
+            long espera = 1L &lt;&lt; (t.repeticoes() + 1);   <span class="c">// 2, 4, 8 s, mais um sorteio de até o mesmo tanto</span>
+            t.repetir(agora + espera + sim.sortearAte(espera));
+            esperando.add(t);
+        } else {
+            lojas.falhou(t.pedido(), agora);
+        }
+    }
+    List&lt;Tentativa&gt; prontas = esperando.stream().filter(t -&gt; t.liberadaEm() &lt;= agora)
+            .sorted(Comparator.comparingLong((Tentativa t) -&gt; t.pedido().chegouEm()).reversed()).toList();
+    esperando.removeAll(prontas);
+    prontas.forEach(fila::addFirst);
+}
+
+/** Quem vai ao banco neste segundo: só quem a loja ainda espera, com trabalhador livre e o disjuntor deixando. */
+List&lt;Tentativa&gt; escolher(long agora, Versao versao, List&lt;Tentativa&gt; chamadas) {
+    fila.removeIf(t -&gt; t.pedido().prazo() &lt;= agora);    <span class="c">// a loja já desistiu: não trabalhar para ninguém</span>
+    int vagas = Math.min(trabalhadores - emVoo.size(), disjuntor.permite(agora));
+    int enviadas = 0;
+    while (vagas-- &gt; 0 &amp;&amp; !fila.isEmpty()) {
+        Tentativa t = fila.poll();
+        emVoo.add(t);
+        <span class="k">if</span> (versao.quebra(banco)) {
+            t.recusadaAqui(agora);
+        } else {
+            chamadas.add(t);
+            enviadas++;
+        }
+    }
+    disjuntor.enviadas(enviadas);
+    <span class="k">return</span> chamadas;
+}</code></pre></div>
+  <div class="split"><div class="codecol"><span class="file-tag">Disjuntor.java</span><pre><code>/** Quantas chamadas podem sair agora. */
+int permite(long agora) {
+    <span class="k">if</span> (estado == Estado.ABERTO &amp;&amp; agora &gt;= abertoAte) {
+        estado = Estado.MEIO_ABERTO;
+        sondasEnviadas = false;
+    }
+    <span class="k">return</span> <span class="k">switch</span> (estado) {
+        <span class="k">case</span> FECHADO -&gt; Integer.MAX_VALUE;
+        <span class="k">case</span> ABERTO -&gt; 0;
+        <span class="k">case</span> MEIO_ABERTO -&gt; sondasEnviadas ? 0 : SONDAS;
+    };
+}
+
+<span class="k">void</span> enviadas(int quantas) {
+    <span class="k">if</span> (estado == Estado.MEIO_ABERTO &amp;&amp; quantas &gt; 0) {
+        sondasEnviadas = true;
+        sondasEmVoo = quantas;
+    }
+}
+
+<span class="k">void</span> resultado(<span class="k">boolean</span> atendida, long agora) {
+    <span class="k">switch</span> (estado) {
+        <span class="k">case</span> ABERTO -&gt; { }                                  <span class="c">// respostas atrasadas de antes de abrir</span>
+        <span class="k">case</span> MEIO_ABERTO -&gt; {
+            <span class="k">if</span> (!atendida) {
+                abrir(agora);
+            } else <span class="k">if</span> (--sondasEmVoo == 0) {
+                estado = Estado.FECHADO;
+                janela.limpar();
+            }
+        }
+        <span class="k">case</span> FECHADO -&gt; {
+            janela.registrar(agora, !atendida);
+            int total = janela.total(agora);
+            <span class="k">if</span> (total &gt;= MINIMO &amp;&amp; janela.marcados(agora) * 2 &gt;= total) {
+                abrir(agora);
+            }
+        }
+    }
+}</code></pre></div><div class="codecol"><span class="file-tag">PlataformaEmCelulas.java</span><pre><code><span class="k">private</span> <span class="k">final</span> Map&lt;String, Celula&gt; celulaDaLoja = <span class="k">new</span> LinkedHashMap&lt;&gt;();   <span class="c">// tabela fixa, decidida no cadastro</span>
+
+<span class="k">public</span> PlataformaEmCelulas(SimuladorDeBancos sim, Lojas lojas, int quantas) {
+    this.sim = sim;
+    <span class="k">for</span> (int i = 0; i &lt; quantas; i++) {
+        celulas.add(<span class="k">new</span> Celula(i, quantas, sim, lojas));
+    }
+    List&lt;String&gt; nomes = lojas.nomes();
+    <span class="k">for</span> (int i = 0; i &lt; nomes.size(); i++) {
+        celulaDaLoja.put(nomes.get(i), celulas.get(i % quantas));
+    }
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> receber(Pedido pedido) {
+    celulaDaLoja.get(pedido.loja()).receber(pedido);
+}
+
+@Override
+<span class="k">public</span> <span class="k">void</span> segundo(long agora) {
+    celulas.forEach(c -&gt; c.colher(agora));
+    Map&lt;String, List&lt;Tentativa&gt;&gt; chamadas = <span class="k">new</span> LinkedHashMap&lt;&gt;();
+    celulas.forEach(c -&gt; c.escolher(agora, chamadas));
+    Chamadas.enviar(sim, chamadas, agora);          <span class="c">// as células só se encontram aqui: no banco</span>
+}</code></pre>
+  <p class="hint">O roteador é fino de propósito: uma tabela, e nada de estado de negócio. Se ele cair, nenhuma célula funciona; por isso ele não faz mais nada.</p></div></div>
+  <p>A versão nova vai para a célula 0 primeiro. A cada 30 s, um portão olha a célula: mais de 5% de erros nossos, e a versão volta onde já foi implantada. Sem problemas por 10 minutos, a próxima célula recebe.</p>
+  <div class="codecol"><span class="file-tag">OndaDeImplantacao.java</span><pre><code><span class="k">public</span> <span class="k">void</span> iniciar(Versao versao, long agora) {
+    nova = versao;
+    atual = 0;
+    desde = agora;
+    ordem.get(0).implantar(versao);
+    eventos.add("segundo " + agora + ": " + versao + " na célula " + ordem.get(0).numero());
+}
+
+<span class="k">public</span> <span class="k">void</span> segundo(long agora) {
+    <span class="k">if</span> (atual &lt; 0 || encerrada || (agora - desde) % PORTAO_A_CADA != 0 || agora == desde) {
+        <span class="k">return</span>;
+    }
+    Celula c = ordem.get(atual);
+    int tentativas = c.tentativasRecentes(agora);
+    <span class="k">if</span> (tentativas &gt;= MINIMO &amp;&amp; c.errosNossosRecentes(agora) * 20 &gt; tentativas) {
+        <span class="k">for</span> (int i = 0; i &lt;= atual; i++) {
+            ordem.get(i).implantar(Versao.V1);
+        }
+        encerrada = true;
+        eventos.add("segundo " + agora + ": portão da célula " + c.numero() + " vê " + c.errosNossosRecentes(agora)
+                + " erros nossos em " + tentativas + " tentativas → " + nova + " revertida, onda parada");
+    } else <span class="k">if</span> (agora - desde &gt;= OBSERVAR_POR) {
+        <span class="k">if</span> (++atual == ordem.size()) {
+            encerrada = true;
+            eventos.add("segundo " + agora + ": " + nova + " em todas as células");
+            <span class="k">return</span>;
+        }
+        desde = agora;
+        ordem.get(atual).implantar(nova);
+        eventos.add("segundo " + agora + ": " + nova + " na célula " + ordem.get(atual).numero());
+    }
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>A célula tem teto</h3><p>A frota compartilhada usa toda a folga para quem precisa. A célula só tem a sua parte: um pico que caberia no total pode não caber na célula. O preço do isolamento é capacidade parada, e lojas grandes demais para uma célula, que pedem uma célula só para elas.</p></div><div class="note warn"><h3>As vizinhas pagam junto</h3><p>Na célula da loja quente, as outras 9 lojas também perdem. Cota por loja dentro da célula, ou shuffle sharding (cada loja numa combinação diferente de células), diminuem quem divide o azar.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Um banco fora afeta toda loja que usa aquele banco, em todas as células. As células também não isolam o que elas compartilham: um banco de dados, um cache ou um serviço de autenticação comum a todas recriam o ponto único.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Incidentes de um banco que viram incidentes de todos, uma loja grande que derruba as pequenas, ou uma implantação que precisa de todos acordados porque, se der errado, dá errado para todo mundo.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Bulkhead (exemplo 07 do system-design-learning)</td><td>O compartimento por banco é o bulkhead, aplicado dentro de cada célula. A célula é o bulkhead em escala maior: a plataforma inteira, copiada.</td></tr>
+    <tr><td>Multi-tenancy e isolamento (exemplo 63 do system-design-learning)</td><td>Lá, como uma loja não atrapalha as outras dentro de um sistema. Aqui, a célula decide quantas lojas dividem o mesmo destino quando algo dá errado.</td></tr>
+    <tr><td>Retry com backoff (exemplo 08 do system-design-learning)</td><td>A espera com sorteio vem de lá. O que entra aqui é o orçamento: quanto a plataforma inteira se permite repetir.</td></tr>
+    <tr><td>Idempotência (exemplo 12)</td><td>Toda repetição de transferência depende da chave do exemplo 12. Este exemplo decide quanto repetir; aquele garante que repetir não paga duas vezes.</td></tr>
+    <tr><td>Monólito modular (exemplo 04)</td><td>Uma célula pode ser um monólito modular inteiro. Células dividem lojas; módulos dividem responsabilidades. Uma coisa não substitui a outra.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Arquitetura em células é a resposta de quem já teve um incidente que atingiu todos os clientes ao mesmo tempo. Orçamento de repetições é a resposta de quem já viu um sistema que não voltava sozinho.</p>
+  <div class="cases">
+    <div class="case"><span class="who">AWS</span><h3>Células e shuffle sharding</h3>
+      <p><b>Problema:</b> um cliente com tráfego ruim, ou uma implantação com defeito, atingir todos os clientes de um serviço.</p>
+      <p><b>Escolha:</b> serviços divididos em células independentes, com um roteador fino na frente, e implantações que avançam célula por célula. Com shuffle sharding, cada cliente fica numa combinação própria de células, e dois clientes raramente dividem todas.</p>
+      <p><b>Por quê:</b> o raio de impacto passa a ser uma célula, ou uma combinação, e não o serviço.</p>
+      <p><b>Trade-off:</b> mais cópias para operar, e o cuidado de não deixar nada compartilhado entre elas.</p></div>
+    <div class="case"><span class="who">Slack</span><h3>Migração para células por zona de disponibilidade</h3>
+      <p><b>Problema:</b> falhas parciais de uma zona de disponibilidade virarem incidentes globais.</p>
+      <p><b>Escolha:</b> organizar os serviços em células, uma por zona, com o tráfego podendo ser tirado de uma zona inteira de uma vez.</p>
+      <p><b>Por quê:</b> drenar uma célula é uma operação simples e testável, em vez de uma investigação durante o incidente.</p>
+      <p><b>Trade-off:</b> uma migração longa, serviço por serviço, e capacidade de sobra nas outras células para receber o tráfego.</p></div>
+    <div class="case"><span class="who">Google SRE</span><h3>Orçamento de repetições</h3>
+      <p><b>Problema:</b> repetições em várias camadas se multiplicam e derrubam o serviço que já estava sobrecarregado.</p>
+      <p><b>Escolha:</b> um limite de tentativas por pedido e um orçamento por cliente, em que as repetições ficam abaixo de uma fração das chamadas, da ordem de 10%. Repetir só numa camada.</p>
+      <p><b>Por quê:</b> sob sobrecarga, repetir quase nunca ajuda; o orçamento deixa passar o que é falha isolada e corta a tempestade.</p>
+      <p><b>Trade-off:</b> um pedido que seria salvo por uma repetição, em hora de sobrecarga, não é.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Resilience4j Bulkhead</td><td class="param"><code>maxConcurrentCalls</code>, <code>maxWaitDuration</code></td><td>quantas chamadas simultâneas a cada banco</td><td>25, 0</td><td>um bulkhead só para todos os bancos, que é o pool compartilhado com outro nome</td></tr>
+      <tr><td>Resilience4j CircuitBreaker</td><td class="param"><code>failureRateThreshold</code>, <code>minimumNumberOfCalls</code>, <code>waitDurationInOpenState</code></td><td>quando abrir e por quanto tempo</td><td>50%, 100, 60 s</td><td>contar erros de validação nossos como falha do banco: abre o disjuntor de um banco saudável</td></tr>
+      <tr><td>Resilience4j Retry</td><td class="param"><code>maxAttempts</code>, <code>intervalFunction</code></td><td>quantas tentativas e quanto esperar</td><td>3 (incluindo a primeira), 500 ms fixos</td><td>espera fixa, sem sorteio: as repetições de todos chegam ao banco juntas</td></tr>
+      <tr><td>gRPC</td><td class="param"><code>retryThrottling</code>: <code>maxTokens</code>, <code>tokenRatio</code></td><td>orçamento de repetições por cliente</td><td>desligado</td><td>configurar <code>retryPolicy</code> sem <code>retryThrottling</code>: repetição sem orçamento</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>retry_budget.budget_percent</code></td><td>fração das chamadas ativas que pode ser repetição</td><td>20%</td><td>somar o retry do Envoy ao da aplicação: duas camadas repetindo</td></tr>
+      <tr><td><code>java.net.http.HttpClient</code></td><td class="param"><code>HttpRequest.Builder.timeout</code></td><td>quanto esperar a resposta do banco</td><td>sem limite</td><td>tempo-limite maior que o prazo de quem pediu: o trabalhador espera por uma resposta que ninguém vai usar</td></tr>
+      <tr><td>Roteador de células</td><td class="param">tabela loja → célula</td><td>em que célula cada loja vive</td><td>—</td><td><code>hash(loja) % N</code>: acrescentar uma célula muda a célula de quase todas as lojas</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">Um banco, um compartimento, um disjuntor e um orçamento</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">application.yml · Resilience4j, por banco</span>
+<pre>resilience4j:
+  bulkhead:
+    instances:
+      boreal:
+<span class="hl">        maxConcurrentCalls: 20        <span class="c"># a parte desta célula no Boreal</span></span>
+        maxWaitDuration: 0
+  circuitbreaker:
+    instances:
+      boreal:
+        slidingWindowType: TIME_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+<span class="hl">        ignoreExceptions:</span>
+<span class="hl">          - com.plataforma.conector.ErroDeValidacao   <span class="c"># erro nosso</span></span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">service-config.json · gRPC, orçamento de repetições</span>
+<pre>{
+  "methodConfig": [{
+    "name": [{ "service": "transferencias.Boreal" }],
+    "timeout": "5s",
+    "retryPolicy": {
+      "maxAttempts": 4,
+      "initialBackoff": "2s",
+      "maxBackoff": "16s",
+      "backoffMultiplier": 2,
+      "retryableStatusCodes": ["UNAVAILABLE"]
+    }
+  }],
+<span class="hl">  "retryThrottling": {</span>
+<span class="hl">    "maxTokens": 10,</span>
+<span class="hl">    "tokenRatio": 0.1</span>
+<span class="hl">  }</span>
+}</pre>
+      <p class="hint">No gRPC, cada falha gasta uma ficha e cada sucesso devolve <code>tokenRatio</code>; abaixo da metade das fichas, não há repetição. A ideia é a do <code>OrcamentoDeRetry</code>, com outra conta.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Painel por célula e por banco</h3><p>Sucesso, latência e trabalhadores ocupados para cada par. Um incidente aparece numa casa da grade, não num número global.</p></div>
+    <div class="note"><h3>Amplificação</h3><p>Chamadas ao banco divididas por pedidos das lojas. Perto de 1 é normal; subindo, é a tempestade começando, antes de o banco reclamar.</p></div>
+    <div class="note"><h3>Trabalho jogado fora</h3><p>Pedidos concluídos depois que a loja desistiu. Acima de zero, a fila está servindo o passado, e é hora de descartar vencidos.</p></div>
+    <div class="note"><h3>Drenar uma célula</h3><p>Um botão que tira as lojas de uma célula e as manda para outra, testado com frequência. É o plano para o defeito que só uma célula tem.</p></div>
+    <div class="note"><h3>Capacidade combinada com o banco</h3><p>Quando o banco muda o limite, todas as células mudam juntas: a parte de cada uma é configuração, não código.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é uma arquitetura em células?</summary><p>A plataforma copiada em várias unidades independentes, cada uma com uma parte dos clientes, e um roteador fino que sabe em que célula está cada cliente. Uma falha numa célula atinge só os clientes dela.</p></details>
+    <details><summary>Qual a diferença entre célula e bulkhead?</summary><p>O bulkhead separa recursos dentro de um sistema, como trabalhadores por banco. A célula separa o sistema inteiro, por cliente. Aqui, os dois juntos: compartimentos por banco dentro de cada célula.</p></details>
+    <details><summary>Por que repetir na hora piora as coisas?</summary><p>Porque a falha costuma ser sobrecarga, e a repetição é mais carga no mesmo instante. Esperar, com um sorteio, espalha as repetições; o orçamento limita quantas existem.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que é uma falha metaestável?</summary><p>Um estado ruim que se sustenta depois que o gatilho acabou. Aqui, o banco volta, mas a fila cheia de pedidos abandonados e de repetições continua consumindo tudo. Sair exige cortar a realimentação: descartar vencidos, limitar repetições, parar de chamar.</p></details>
+    <details><summary>Como dividir a capacidade de um banco entre as células?</summary><p>Cada célula fica com uma parte do limite combinado com o banco, e o compartimento daquele banco é dimensionado por ela. Assim, mesmo todas as células no máximo, o banco não recebe mais do que aceita.</p></details>
+    <details><summary>Como implantar com segurança em células?</summary><p>Uma célula de cada vez, a primeira com poucos clientes ou com clientes internos, e um portão automático que olha erros e reverte. A próxima célula só recebe depois de um tempo de observação.</p></details>
+    <details><summary>Como escolher a célula de cada cliente?</summary><p>Com uma tabela explícita, decidida no cadastro, e não com um hash módulo N. A tabela permite mover um cliente, criar uma célula nova sem mexer nos outros e dar uma célula só para um cliente grande.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um banco ficou lento e todas as transferências pararam, de todos os bancos. O que houve?</summary>
+      <p>Um pool compartilhado: as chamadas ao banco lento prenderam todos os trabalhadores. Separar trabalhadores por banco e ter um tempo-limite menor que o prazo de quem pediu.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o banco lento for o que tem 80% do tráfego?" O compartimento protege os outros, mas 80% das lojas sofrem de qualquer jeito. O que ajuda é o disjuntor, para parar de piorar, e um aviso claro às lojas.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o pool. Mais trabalhadores esperando o banco lento é mais carga em cima dele.</p></details>
+    <details><summary>O banco voltou há 10 minutos e a plataforma continua com erro. Por onde começar?</summary>
+      <p>Pela fila: quantos dos pedidos lá dentro as lojas ainda esperam? Se a maioria venceu, descartar. Depois, as repetições: quantas chamadas por pedido? Cortar até a plataforma voltar ao normal, e só então religar.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não voltou sozinha?" Porque a carga que a mantém caída é gerada por ela mesma: pedidos abandonados e repetições.</p>
+      <p class="pit"><b>Erro comum:</b> reiniciar a frota e manter a fila: o estado ruim volta junto.</p></details>
+    <details><summary>Com células, uma loja grande perde mais do que perdia antes num pico moderado. Isso é um defeito?</summary>
+      <p>É o preço: a célula tem teto, e a folga das outras não está disponível para ela. Lojas grandes podem ganhar uma célula própria, ou uma parte maior na tabela.</p>
+      <p class="fu"><b>Follow-up:</b> "E as 9 vizinhas dela?" Cota por loja dentro da célula, ou shuffle sharding, para diminuir quem divide o azar.</p>
+      <p class="pit"><b>Erro comum:</b> deixar as células pegarem emprestada a capacidade umas das outras: é o compartilhamento voltando pela porta dos fundos.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 5 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=17
+./mvnw -q compile exec:java -Dexec.args=cells</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/cells/CelulasDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=17</code>.</p>
+  <p class="hint">Cenários: as células num dia normal, o Boreal lento por 5 minutos, o Boreal fora por 2 minutos (com o antes que não volta), uma loja quente e uma versão ruim do conector. Cada um roda 10 minutos simulados, segundo a segundo, nas duas versões, com as mesmas chegadas. Saída real da demo:</p>
+  <pre class="where">==============================
+1. As células, e um dia normal
+==============================
+  célula 0: lojas 01 05 09 13 17 21 25 29 33 37
+  célula 1: lojas 02 06 10 14 18 22 26 30 34 38
+  célula 2: lojas 03 07 11 15 19 23 27 31 35 39
+  célula 3: lojas 04 08 12 16 20 24 28 32 36 40
+  em cada célula, trabalhadores só de cada banco: Aurora 30, Boreal 20, Cerrado 15 (a capacidade do banco dividida por 4)
+  65 por célula, 260 no total: os mesmos 260 da frota única do antes
+  carga: metade da capacidade de cada banco; uma loja espera 30 s e repete uma vez
+
+  transferências perdidas (falharam 2×)               antes             depois
+    Aurora                                      0 de 30.673        0 de 30.673
+    Boreal                                      0 de 20.400        0 de 20.400
+    Cerrado                                     0 de 15.342        0 de 15.342
+  lojas afetadas (mais de 1% perdido)               0 de 40            0 de 40
+  concluídas depois que a loja desistiu                   0                  0
+  chamadas aos bancos                                66.415             66.415
+
+======================================================================
+2. Conector quente: o Boreal atende só 8 por segundo durante 5 minutos
+======================================================================
+  transferências perdidas (falharam 2×)               antes             depois
+    Aurora                                 21.305 de 30.673        0 de 30.673
+    Boreal                                 15.521 de 20.400    9.749 de 20.400
+    Cerrado                                10.685 de 15.342        0 de 15.342
+  lojas afetadas (mais de 1% perdido)              40 de 40           40 de 40
+  concluídas depois que a loja desistiu              45.758                  0
+  chamadas aos bancos                                79.946             57.192
+  antes, os trabalhadores ficam presos esperando o Boreal, e o Aurora e o Cerrado esperam na mesma fila
+  depois, toda loja que usa o Boreal sofre: célula não protege de um banco fora; o compartimento protege os outros bancos
+  depois, o disjuntor do Boreal abriu 80 vezes nas 4 células; o Aurora e o Cerrado seguem com os seus trabalhadores
+
+===============================================================
+3. Tempestade de repetições: o Boreal cai por 2 minutos e volta
+===============================================================
+  Boreal, chamadas e atendidas por segundo (média de cada meio minuto)
+  minuto   capacidade              antes             depois
+  1:00             80           40 /  40           40 /  40
+  1:30             80           40 /  40           40 /  40
+  2:00              8           42 /   1            7 /   1
+  2:30              8           44 /   1            3 /   1
+  3:00              8           47 /   2            2 /   1
+  3:30              8           46 /   2            1 /   0
+  4:00             80           80 /  60           62 /  62
+  4:30             80           79 /  63           80 /  80
+  5:00             80           78 /  63           49 /  49
+  5:30             80           77 /  63           40 /  40
+  6:00             80           76 /  66           40 /  40
+  6:30             80           74 /  65           40 /  40
+  7:00             80           75 /  64           40 /  40
+  7:30             80           74 /  62           40 /  40
+
+  o banco voltou no minuto 4:00
+    a plataforma parou de passar da capacidade dele:  antes não parou até o fim da janela, depois na hora
+    as lojas voltaram a ser atendidas no prazo:        antes não voltaram até o fim da janela, depois 8 s depois
+
+  transferências perdidas (falharam 2×)               antes             depois
+    Aurora                                 21.305 de 30.673        0 de 30.673
+    Boreal                                 15.521 de 20.400    2.591 de 20.400
+    Cerrado                                10.685 de 15.342        0 de 15.342
+  lojas afetadas (mais de 1% perdido)              40 de 40           40 de 40
+  concluídas depois que a loja desistiu              73.179                  0
+  chamadas aos bancos                               101.885             64.124
+  antes, 2 minutos de Boreal fora custaram 47.511 transferências; os 5 minutos do cenário 2 custaram 47.511
+  é a falha metaestável: depois do gatilho, o que mantém a plataforma caída é ela mesma
+
+==================================================================================
+4. Loja quente: a loja-07 pede 60 por segundo a mais pelo Aurora durante 3 minutos
+==================================================================================
+  transferências perdidas (falharam 2×)               antes             depois
+    Aurora                                 15.569 de 41.473    6.252 de 41.473
+    Boreal                                  9.179 de 20.400        0 de 20.400
+    Cerrado                                 6.944 de 15.342        0 de 15.342
+  lojas afetadas (mais de 1% perdido)              40 de 40            9 de 40
+  concluídas depois que a loja desistiu              62.709                  0
+  chamadas aos bancos                               114.770             70.963
+  Aurora, maior número de chamadas num segundo: antes 182, depois 84 (capacidade 120)
+  o pico, sozinho, cabe no Aurora (60 + 60 = 120); antes, as repetições passam do limite, o banco piora para todos e a frota cai
+  depois, a célula 2 tem teto (30 trabalhadores para o Aurora): a loja-07 e as vizinhas perdem, as outras 30 lojas não percebem
+
+======================================================
+5. Implantação ruim: a v2 do conector quebra o Cerrado
+======================================================
+  antes:  segundo 120: V2 na frota inteira; segundo 420: alguém vê o alerta e reverte
+  depois: segundo 120: V2 na célula 0
+  depois: segundo 150: portão da célula 0 vê 406 erros nossos em 1134 tentativas → V2 revertida, onda parada
+
+  transferências perdidas (falharam 2×)               antes             depois
+    Aurora                                  8.534 de 30.673        0 de 30.673
+    Boreal                                  5.683 de 20.400        0 de 20.400
+    Cerrado                                11.749 de 15.342      201 de 15.342
+  lojas afetadas (mais de 1% perdido)              40 de 40           10 de 40
+  concluídas depois que a loja desistiu              24.949                  0
+  chamadas aos bancos                                70.340             66.214</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const BANCOS = ["Aurora", "Boreal", "Cerrado"], CAP = { Aurora: 120, Boreal: 80, Cerrado: 60 }, TAXA = { Aurora: 1.5, Boreal: 1, Cerrado: 0.75 };
+  const PRAZO = 30, DUR = 600, SEM_CHEGADAS = 90, LIMITE = 5, LOJAS = 40, REPETICOES = 3;
+  const CENARIOS = {
+    normal: { txt: "Tudo normal: as lojas pedem metade da capacidade de cada banco." },
+    quente: { txt: "Do minuto 2 ao 7, o Boreal atende só 8 chamadas por segundo.", deg: [120, 420] },
+    tempestade: { txt: "Do minuto 2 ao 4, o Boreal atende só 8 chamadas por segundo. Depois, volta inteiro.", deg: [120, 240] },
+    loja: { txt: "Do minuto 2 ao 5, a loja-07 pede 60 transferências por segundo a mais pelo Aurora.", pico: [7, "Aurora", 120, 300, 60] },
+    v2: { txt: "No minuto 2, a v2 do conector é implantada; ela manda o valor errado para o Cerrado, que recusa.", v2: true }
+  };
+  let cen = "tempestade";
+  const def = { celulas: true, disjuntor: true, orcamento: true, vencidos: true };
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+
+  function mundo(c) {
+    const r = rng(17);
+    const w = { r, sortear: p => p > 0 && r() < p, ate: n => n <= 0 ? 0 : Math.floor(r() * (n + 1)), hist: {}, id: 0 };
+    BANCOS.forEach(b => w.hist[b] = []);
+    w.cap = (b, t) => (c.deg && b === "Boreal" && t >= c.deg[0] && t < c.deg[1]) ? 8 : CAP[b];
+    // as lojas: chegadas sorteadas antes de tudo, iguais nas duas versões
+    w.agenda = [];
+    for (let t = 0; t < DUR; t++) {
+      const chegam = [];
+      for (let l = 1; l <= LOJAS; l++) for (const b of BANCOS) {
+        let taxa = TAXA[b];
+        if (c.pico && c.pico[0] === l && c.pico[1] === b && t >= c.pico[2] && t < c.pico[3]) taxa += c.pico[4];
+        const n = t >= DUR - SEM_CHEGADAS ? 0 : Math.floor(taxa) + (w.sortear(taxa - Math.floor(taxa)) ? 1 : 0);
+        for (let k = 0; k < n; k++) chegam.push({ id: w.id++, loja: l, banco: b, chegou: t, rep: false });
+      }
+      w.agenda.push(chegam);
+    }
+    w.abertos = new Map(); w.repeticoes = []; w.tarde = 0; w.desist = new Array(DUR).fill(0);
+    w.porLoja = Array.from({ length: LOJAS + 1 }, () => [0, 0]); w.porBanco = {};
+    BANCOS.forEach(b => w.porBanco[b] = [0, 0]);
+    w.agenda.flat().forEach(p => { w.porLoja[p.loja][0]++; w.porBanco[p.banco][0]++; });
+    const desistir = (p, t) => {
+      w.desist[t]++;
+      if (p.rep) { w.porLoja[p.loja][1]++; w.porBanco[p.banco][1]++; }
+      else w.repeticoes.push({ id: w.id++, loja: p.loja, banco: p.banco, chegou: t + 1, rep: true });
+    };
+    w.chegando = t => { const ch = w.repeticoes.concat(w.agenda[t]); w.repeticoes = []; ch.forEach(p => w.abertos.set(p.id, p)); return ch; };
+    w.concluido = p => { if (!w.abertos.delete(p.id)) w.tarde++; };
+    w.falhou = (p, t) => { if (w.abertos.delete(p.id)) desistir(p, t); };
+    w.vencer = t => { for (const [id, p] of w.abertos) { if (p.chegou + PRAZO > t) break; w.abertos.delete(id); desistir(p, t); } };
+    w.enviar = (porBanco, t) => {
+      for (const b of BANCOS) {
+        const ch = porBanco[b] || [], n = ch.length, cap = w.cap(b, t);
+        const at = n <= cap ? n : Math.floor(cap * cap / n);
+        let ok = ch;
+        if (at < n) { ok = ch.slice(); for (let i = ok.length - 1; i > 0; i--) { const j = Math.floor(w.r() * (i + 1)); [ok[i], ok[j]] = [ok[j], ok[i]]; } ok = ok.slice(0, at); }
+        const s = new Set(ok);
+        ch.forEach(x => { x.atendida = s.has(x); x.nosso = false; x.termina = t + (x.atendida ? 1 : LIMITE); });
+        w.hist[b].push({ ch: n, at, cap });
+      }
+    };
+    return w;
+  }
+  const quebra = (versao, banco) => versao === 2 && banco === "Cerrado";
+
+  function antes(c) {
+    const w = mundo(c);
+    let fila = [], ini = 0, emVoo = [], versao = 1;
+    for (let t = 0; t < DUR; t++) {
+      if (c.v2 && t === 120) versao = 2;
+      if (c.v2 && t === 420) versao = 1;
+      w.chegando(t).forEach(p => fila.push({ p, rep: 0 }));
+      const seguem = [];
+      for (const x of emVoo) {
+        if (x.termina > t) { seguem.push(x); continue; }
+        if (x.atendida) w.concluido(x.p);
+        else if (x.rep < REPETICOES) { x.rep++; fila.push(x); }
+        else w.falhou(x.p, t);
+      }
+      emVoo = seguem;
+      const porBanco = {};
+      let livres = 260 - emVoo.length;
+      while (livres-- > 0 && ini < fila.length) {
+        const x = fila[ini++]; emVoo.push(x);
+        if (quebra(versao, x.p.banco)) { x.atendida = false; x.nosso = true; x.termina = t + 1; }
+        else (porBanco[x.p.banco] = porBanco[x.p.banco] || []).push(x);
+      }
+      if (ini > 50000) { fila = fila.slice(ini); ini = 0; }
+      w.enviar(porBanco, t);
+      w.vencer(t);
+    }
+    w.log = ["260 trabalhadores, uma fila; repete na hora; atende vencidos"];
+    if (c.v2) w.log.push("segundo 120: v2 na frota inteira", "segundo 420: alguém vê o alerta e reverte");
+    return w;
+  }
+
+  function disjuntor() {
+    const j = new Map(); let estado = "F", ate = 0, emVoo = 0, enviadas = false, aberturas = 0;
+    const abrir = t => { estado = "A"; ate = t + 10; aberturas++; };
+    return {
+      permite(t) { if (!def.disjuntor) return Infinity; if (estado === "A" && t >= ate) { estado = "M"; enviadas = false; } return estado === "F" ? Infinity : estado === "A" ? 0 : (enviadas ? 0 : 3); },
+      enviadas(n) { if (estado === "M" && n > 0) { enviadas = true; emVoo = n; } },
+      resultado(ok, t) {
+        if (!def.disjuntor || estado === "A") return;
+        if (estado === "M") { if (!ok) abrir(t); else if (--emVoo === 0) { estado = "F"; j.clear(); } return; }
+        const s = j.get(t) || [0, 0]; s[0]++; if (!ok) s[1]++; j.set(t, s);
+        let tot = 0, f = 0; for (const [k, v] of j) { if (t - k >= 10) j.delete(k); else { tot += v[0]; f += v[1]; } }
+        if (tot >= 20 && f * 2 >= tot) abrir(t);
+      },
+      get aberturas() { return aberturas; }
+    };
+  }
+
+  function depois(c) {
+    const w = mundo(c), n = def.celulas ? 4 : 1;
+    const celulas = Array.from({ length: n }, (_, i) => ({
+      numero: i, versao: 1, janela: [],
+      comp: Object.fromEntries(BANCOS.map(b => [b, { b, trab: CAP[b] / n, fila: [], esperando: [], emVoo: [], dj: disjuntor(), fichas: 10, negadas: 0 }]))
+    }));
+    const celulaDa = l => celulas[(l - 1) % n];
+    const onda = { atual: -1, desde: 0, fim: false };
+    w.log = [n + (n === 1 ? " célula" : " células") + ", compartimentos por banco"];
+    for (let t = 0; t < DUR; t++) {
+      if (c.v2 && t === 120) { onda.atual = 0; onda.desde = t; celulas[0].versao = 2; w.log.push("segundo 120: v2 na célula 0" + (n === 1 ? " (a única: todas as lojas)" : "")); }
+      if (onda.atual >= 0 && !onda.fim && t !== onda.desde && (t - onda.desde) % 30 === 0) {
+        const cel = celulas[onda.atual], jan = cel.janela.filter(e => t - e[0] < 30);
+        const tot = jan.reduce((s, e) => s + e[1], 0), err = jan.reduce((s, e) => s + e[2], 0);
+        if (tot >= 20 && err * 20 > tot) { for (let i = 0; i <= onda.atual; i++) celulas[i].versao = 1; onda.fim = true; w.log.push("segundo " + t + ": portão vê " + err + " erros nossos em " + tot + " → v2 revertida"); }
+        else if (t - onda.desde >= 600) { if (++onda.atual === n) onda.fim = true; else { onda.desde = t; celulas[onda.atual].versao = 2; } }
+      }
+      w.chegando(t).forEach(p => { const cp = celulaDa(p.loja).comp[p.banco]; cp.fila.push({ p, rep: 0 }); cp.fichas = Math.min(10, cp.fichas + 0.1); });
+      for (const cel of celulas) {
+        let tot = 0, err = 0;
+        for (const cp of Object.values(cel.comp)) {
+          const seguem = [];
+          for (const x of cp.emVoo) {
+            if (x.termina > t) { seguem.push(x); continue; }
+            tot++;
+            if (x.nosso) { err++; w.falhou(x.p, t); continue; }
+            cp.dj.resultado(x.atendida, t);
+            if (x.atendida) w.concluido(x.p);
+            else if (x.rep < REPETICOES && (!def.orcamento || cp.fichas >= 1 || (cp.negadas++, false))) {
+              if (def.orcamento) { cp.fichas -= 1; const e = 2 ** (x.rep + 1); x.libera = t + e + w.ate(e); } else x.libera = t;
+              x.rep++; cp.esperando.push(x);
+            } else w.falhou(x.p, t);
+          }
+          cp.emVoo = seguem;
+          const prontas = cp.esperando.filter(x => x.libera <= t).sort((a, b) => a.p.chegou - b.p.chegou);
+          if (prontas.length) { cp.esperando = cp.esperando.filter(x => x.libera > t); cp.fila = prontas.concat(cp.fila); }
+        }
+        cel.janela.push([t, tot, err]); if (cel.janela.length > 40) cel.janela.shift();
+      }
+      const porBanco = {};
+      for (const cel of celulas) for (const cp of Object.values(cel.comp)) {
+        if (def.vencidos) cp.fila = cp.fila.filter(x => x.p.chegou + PRAZO > t);
+        let vagas = Math.min(cp.trab - cp.emVoo.length, cp.dj.permite(t)), env = 0;
+        const lista = porBanco[cp.b] = porBanco[cp.b] || [];
+        let k = 0;
+        while (vagas-- > 0 && k < cp.fila.length) {
+          const x = cp.fila[k++]; cp.emVoo.push(x);
+          if (quebra(cel.versao, cp.b)) { x.atendida = false; x.nosso = true; x.termina = t + 1; } else { lista.push(x); env++; }
+        }
+        cp.fila = k ? cp.fila.slice(k) : cp.fila;
+        cp.dj.enviadas(env);
+      }
+      w.enviar(porBanco, t);
+      w.vencer(t);
+    }
+    const ab = celulas.reduce((s, cel) => s + cel.comp.Boreal.dj.aberturas, 0);
+    if (def.disjuntor && ab) w.log.push("disjuntor do Boreal: abriu " + ab + " vezes");
+    const neg = celulas.reduce((s, cel) => s + BANCOS.reduce((u, b) => u + cel.comp[b].negadas, 0), 0);
+    if (def.orcamento && neg) w.log.push("repetições negadas por falta de ficha: " + neg.toLocaleString("pt-BR"));
+    w.n = n;
+    return w;
+  }
+
+  const fmt = x => x.toLocaleString("pt-BR");
+  function voltou(w, desde) {
+    for (let s = desde; s + 30 <= DUR; s++) if (w.desist.slice(s, s + 30).every(x => x === 0)) return s - desde;
+    return null;
+  }
+  function perdidas(w) { return BANCOS.reduce((s, b) => s + w.porBanco[b][1], 0); }
+  function afetadas(w) { return w.porLoja.slice(1).filter(c => c[1] * 100 > c[0]).length; }
+  function chamadas(w) { return BANCOS.reduce((s, b) => s + w.hist[b].reduce((u, h) => u + h.ch, 0), 0); }
+
+  function grade(el, w, rotular) {
+    el.innerHTML = "";
+    for (let row = 0; row < 4; row++) {
+      const rot = document.createElement("span"); rot.className = "rot"; rot.textContent = rotular ? "célula " + row : "frota"; el.appendChild(rot);
+      for (let col = 0; col < 10; col++) {
+        const l = row + 1 + col * 4, c = w.porLoja[l], f = c[0] ? c[1] / c[0] : 0;
+        const q = document.createElement("span"); q.className = "q " + (f <= 0.01 ? "q0" : f <= 0.1 ? "q1" : "q2");
+        q.textContent = String(l).padStart(2, "0"); q.title = "loja-" + String(l).padStart(2, "0") + ": " + (f * 100).toFixed(1).replace(".", ",") + "% perdido";
+        el.appendChild(q);
+      }
+    }
+  }
+  function linhaDoTempo(el, w, max, faixa) {
+    const bins = []; for (let i = 0; i < 60; i++) bins.push(w.desist.slice(i * 10, i * 10 + 10).reduce((s, x) => s + x, 0));
+    let s = "";
+    if (faixa) s += '<rect class="faixa" x="' + faixa[0] + '" y="0" width="' + (faixa[1] - faixa[0]) + '" height="64"/>';
+    bins.forEach((v, i) => { if (v) { const h = Math.max(1.5, 62 * v / max); s += '<rect class="barra" x="' + (i * 10 + 1) + '" y="' + (64 - h) + '" width="8" height="' + h + '"/>'; } });
+    s += '<line class="eixo" x1="0" y1="64.5" x2="600" y2="64.5"/>';
+    [0, 2, 4, 6, 8, 10].forEach(m => s += '<text x="' + Math.min(m * 60, 590) + '" y="88" text-anchor="' + (m === 0 ? "start" : m === 10 ? "end" : "middle") + '">' + m + (m === 10 ? " min" : "") + '</text>');
+    el.innerHTML = s;
+  }
+
+  function render() {
+    const c = CENARIOS[cen];
+    document.querySelectorAll("[data-c]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === cen)));
+    document.querySelectorAll("[data-d]").forEach(b => b.setAttribute("aria-pressed", String(def[b.dataset.d])));
+    const todas = Object.values(def).every(Boolean);
+    $("descricao").textContent = c.txt + (todas ? "" : " Defesas desligadas no depois: " + Object.keys(def).filter(k => !def[k]).map(k => ({ celulas: "células", disjuntor: "disjuntor", orcamento: "espera e orçamento", vencidos: "descartar vencidos" })[k]).join(", ") + ".");
+    const A = antes(c), D = depois(c);
+    $("a-titulo").textContent = todas ? "Depois: células e compartimentos" : "Depois, com defesas desligadas";
+    const faixa = c.deg ? c.deg : c.pico ? [c.pico[2], c.pico[3]] : c.v2 ? [120, 150] : null;
+    const max = Math.max(1, ...[A, D].flatMap(w => { const b = []; for (let i = 0; i < 60; i++) b.push(w.desist.slice(i * 10, i * 10 + 10).reduce((s, x) => s + x, 0)); return b; }));
+    for (const [k, w] of [["b", A], ["a", D]]) {
+      const per = perdidas(w), tot = BANCOS.reduce((s, b) => s + w.porBanco[b][0], 0);
+      $(k + "-big").textContent = "perdidas: " + fmt(per) + " de " + fmt(tot) + "\nlojas afetadas: " + afetadas(w) + " de 40";
+      grade($(k + "-lojas"), w, k === "a" && w.n === 4);
+      linhaDoTempo($(k + "-tl"), w, max, faixa);
+      $(k + "-kv").innerHTML = BANCOS.map(b => "<dt>" + b + "</dt><dd>" + fmt(w.porBanco[b][1]) + " de " + fmt(w.porBanco[b][0]) + " perdidas</dd>").join("") +
+        "<dt>chamadas</dt><dd>" + fmt(chamadas(w)) + "</dd><dt>trabalho jogado fora</dt><dd>" + fmt(w.tarde) + "</dd>";
+      const log = w.log.slice();
+      if (c.deg) { const v = voltou(w, c.deg[1]); log.push(v === null ? "o Boreal voltou, e as lojas seguiram sem ser atendidas até o fim" : "as lojas voltaram a ser atendidas no prazo " + v + " s depois de o Boreal voltar"); }
+      $(k + "-log").textContent = log.join("\n");
+    }
+    const pa = perdidas(A), pd = perdidas(D), v = $("verdict");
+    if (!pa && !pd) { v.className = "verdict ok"; v.textContent = "✓ As duas versões atendem tudo no prazo."; return; }
+    v.className = pd < pa ? "verdict bad" : "verdict";
+    v.textContent = (pd < pa ? "💥 Antes: " : "Antes: ") + fmt(pa) + " transferências perdidas, " + afetadas(A) + " lojas afetadas. Depois: " + fmt(pd) + " perdidas, " + afetadas(D) + " lojas afetadas" +
+      (pd >= pa ? ". Aqui o depois perde mais: é o teto da célula, ou uma defesa desligada." : ".");
+  }
+
+  document.querySelectorAll("[data-c]").forEach(b => b.addEventListener("click", () => { cen = b.dataset.c; render(); }));
+  document.querySelectorAll("[data-d]").forEach(b => b.addEventListener("click", () => { def[b.dataset.d] = !def[b.dataset.d]; render(); }));
+  render();
+})();
+
+</script>
+</html>
