@@ -1,6 +1,8 @@
 package softwarearchitecture;
 
 import softwarearchitecture.architecture.aggregate.AggregateDemo;
+import softwarearchitecture.architecture.branchbyabstraction.BranchByAbstractionDemo;
+import softwarearchitecture.architecture.parallelrun.ParallelRunDemo;
 import softwarearchitecture.architecture.clean.CleanArchitectureDemo;
 import softwarearchitecture.architecture.contexts.ContextsDemo;
 import softwarearchitecture.architecture.events.EventosDemo;
@@ -68,7 +70,9 @@ public final class Launcher {
             new Example("18", "simulation-testing", "Deterministic simulation testing", "testing/18-deterministic-simulation.html", SimulacaoDemo::main),
             new Example("19", "load-testing", "Load testing", "testing/19-load-testing.html", CargaDemo::main),
             new Example("20", "event-driven", "Arquitetura orientada a eventos: coreografia e orquestração", "architecture/20-event-driven.html", EventosDemo::main),
-            new Example("21", "vertical-slices", "Vertical Slice Architecture", "architecture/21-vertical-slices.html", FatiasDemo::main));
+            new Example("21", "vertical-slices", "Vertical Slice Architecture", "architecture/21-vertical-slices.html", FatiasDemo::main),
+            new Example("22", "branch-by-abstraction", "Branch by Abstraction: trocar um cálculo sem branch longo", "architecture/22-branch-by-abstraction.html", BranchByAbstractionDemo::main),
+            new Example("23", "parallel-run", "Parallel run: o motor novo calcula ao lado do legado até o corte", "architecture/23-parallel-run.html", ParallelRunDemo::main));
 
     private Launcher() {
     }

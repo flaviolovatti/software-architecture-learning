@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Parallel run · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html" aria-current="page">23 Parallel run</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 23</span>
+  <h1>Parallel run</h1>
+  <p class="lede">O motor novo calcula ao lado do legado, sobre os mesmos dados. O corte só acontece depois de rodadas seguidas sem divergência, e até lá quem paga é o legado.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Quando a porta de corte abre?</h2>
+  <p class="hint">Cada rodada compara o legado com o motor novo sobre o mesmo mês de vendas, de 300 vendedores. Os números são da demo real. A porta só abre depois de três rodadas seguidas sem divergência.</p>
+  <div class="sim" id="sim">
+    <div class="toolbar">
+      <div><span class="group-label">Rodada paralela</span>
+        <div class="seg" id="stage">
+          <button data-s="0" aria-pressed="true">Rodada 1</button>
+          <button data-s="1" aria-pressed="false">Rodada 2</button>
+          <button data-s="2" aria-pressed="false">Rodada 3</button>
+          <button data-s="3" aria-pressed="false">Rodada 4</button>
+        </div></div>
+    </div>
+    <div class="board">
+      <div class="card"><h3>Comparação com o legado <span>por vendedor</span></h3>
+        <table class="quotes"><thead><tr><th>Resultado</th><th class="n">Vendedores</th></tr></thead>
+        <tbody id="tab"></tbody></table></div>
+      <div class="card"><h3>Porta de corte</h3>
+        <div class="verdict" id="verdict"></div></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o corte direto, e a conferência depois do pagamento</h2>
+  <p>No corte direto, o motor novo paga no dia D. Um defeito de regra, como ignorar estornos, vira pagamento errado para centenas de vendedores antes que alguém compare com o legado. Na demo, o motor com o defeito calcula 268 vendedores com valor diferente do legado, e o total pago fica acima do que o legado pagaria.</p>
+  <div class="codecol"><span class="file-tag">ANTES · PagamentoDireto.java</span><pre><code>/**
+ * Antes: no dia do corte, o motor novo passa a pagar direto. Quem confere é o vendedor, depois do pagamento.
+ */
+public final class PagamentoDireto {
+
+    public static long pagar(Map&lt;String, Long&gt; comissoesDoMotorNovo) {
+        return comissoesDoMotorNovo.values().stream().mapToLong(Long::longValue).sum();
+    }
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Os dois motores rodam sobre o mesmo snapshot, e só o legado paga</h2>
+  <p>A execução paralela copia a lista de vendas em um snapshot imutável, roda o legado e o motor novo sobre ele e compara vendedor a vendedor. Cada resultado cai em uma de três classes: igual, tolerada (diferença de centavo dentro do arredondamento) ou divergente. Só a divergência bloqueia o corte.</p>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: execução paralela, tolerância explícita e porta de corte</h2>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">ExecucaoParalela.java</span><pre><code>public Rodada executar(int numero, List&lt;Venda&gt; vendas) {
+    List&lt;Venda&gt; snapshot = List.copyOf(vendas);        // nenhum motor enxerga mudanças no meio
+    Map&lt;String, Long&gt; pelaLegada = legado.calcular(snapshot);
+    Map&lt;String, Long&gt; pelaNova = novo.calcular(snapshot);
+    // ...
+    for (String vendedor : pelaLegada.keySet()) {
+        Resultado r = new Resultado(vendedor, pelaLegada.get(vendedor), pelaNova.get(vendedor));
+        if (r.diferenca() == 0) iguais++;
+        else if (r.diferenca() &lt;= linhas.get(vendedor)) toleradas++;   // 1 centavo por linha
+        else divergencias.add(r);
+    }
+}</code></pre></div>
+    <div class="codecol"><span class="file-tag">PortaDeCorte.java</span><pre><code>public boolean liberada(List&lt;Rodada&gt; rodadas) {
+    if (rodadas.size() &lt; rodadasLimpasExigidas) return false;
+    return rodadas.subList(rodadas.size() - rodadasLimpasExigidas, rodadas.size())
+            .stream().allMatch(r -&gt; r.divergentes() == 0);
+}</code></pre></div>
+  </div>
+  <p>O defeito da rodada 1 era ignorar os estornos. Todas as 72 divergências dessa rodada eram de vendedores com estorno. A versão corrigida foi para a rodada 2, e as rodadas 3 e 4 com meses novos confirmaram. A porta abriu só na rodada 4.</p>
+  <div class="codecol"><span class="file-tag">MotorNovo.java</span><pre><code>public Map&lt;String, Long&gt; calcular(List&lt;Venda&gt; vendas) {
+    // ...
+    for (Venda v : vendas) {
+        out.putIfAbsent(v.vendedor(), 0L);
+        if (v.estorno() &amp;&amp; !consideraEstornos) continue;   // o defeito: estornos somem da conta
+        liquido.merge(v.vendedor(), v.estorno() ? -v.centavos() : v.centavos(), Long::sum);
+    }
+    liquido.forEach((vendedor, valor) -&gt; out.put(vendedor, Math.round(valor * 0.05)));
+    return out;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="demo-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="demo-h">Saída real da demo</h2>
+  <p class="hint">Quatro cenários, rodados de verdade com <code>java -cp</code> sobre o código do exemplo.</p>
+  <pre class="where">================================================================================
+1. Antes: o corte direto no dia D, e a conferência fica para depois do pagamento
+================================================================================
+  vendedores pagos com valor diferente do legado: 268 de 300
+  total pago pelo motor novo: R$ 51.434,94 · total que o legado pagaria: R$ 47.096,99
+  ninguém conferiu antes: o vendedor descobre no extrato, e o dinheiro já saiu.
+
+============================================================================
+2. Rodada paralela 1: o motor novo calcula ao lado do legado, sem pagar nada
+============================================================================
+  iguais: 32 · toleradas (centavos de arredondamento): 196 · divergentes: 72
+    · v002: legado=R$ 279,41, novo=R$ 288,60, diferença=R$ 9,19
+    · v008: legado=R$ 148,52, novo=R$ 215,16, diferença=R$ 66,64
+    · v012: legado=R$ 185,36, novo=R$ 215,85, diferença=R$ 30,49
+  o padrão das divergências: todas são vendedores com estorno. O motor novo não os subtraiu.
+  porta de corte: fechada
+
+==================================================================================
+3. Rodadas 2 a 4: defeito corrigido, o corte só abre depois de três rodadas limpas
+==================================================================================
+  rodada 2 (mês 42): iguais 46 · toleradas 254 · divergentes 0 · porta: fechada
+  rodada 3 (mês 43): iguais 59 · toleradas 241 · divergentes 0 · porta: fechada
+  rodada 4 (mês 44): iguais 64 · toleradas 236 · divergentes 0 · porta: liberada
+  a tolerância de 1 centavo por linha explica todas as toleradas: arredondamento linha a linha × total.
+
+===========================================================================================
+4. Depois da porta: a fonte da verdade troca, e o legado fica em paralelo por um fechamento
+===========================================================================================
+  durante a execução paralela: quem paga é o legado, o motor novo só calcula e compara.
+  depois de liberar: o motor novo paga, o legado segue calculando por mais um fechamento.
+  se o novo divergir nesse fechamento, a porta fecha e o pagamento volta para o legado.</pre>
+</section>
+
+<section aria-labelledby="lim-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="lim-h">O que a técnica não resolve sozinha</h2>
+  <p>A comparação só vale para o que a rodada cobre. Um mês que nunca teve estorno não expõe o defeito do motor novo, então a porta pode abrir com um bug escondido. Por isso o desenho dos dados importa tanto quanto o número de rodadas. O parallel run também custa: dois cálculos por fechamento, com a mesma entrada, e um time que precisa olhar as divergências. E a tolerância de centavos é uma decisão de negócio, não uma constante técnica.</p>
+</section>
+
+<section aria-labelledby="ent-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="ent-h">Perguntas</h2>
+  <ol>
+    <li>Qual é a diferença entre o parallel run e a fachada em sombra do exemplo 05?</li>
+    <li>Por que o snapshot imutável é necessário para a comparação ser justa?</li>
+    <li>Como você escolheria os dados das rodadas para que um defeito como o dos estornos não passe despercebido?</li>
+  </ol>
+</section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  // Números da demo real, por rodada: iguais, toleradas, divergentes e estado da porta.
+  const RODADAS = [
+    { nome: "Rodada 1 (defeito: estornos ignorados)", iguais: 32, toleradas: 196, divergentes: 72, porta: "fechada" },
+    { nome: "Rodada 2 (corrigido, mês 42)", iguais: 46, toleradas: 254, divergentes: 0, porta: "fechada" },
+    { nome: "Rodada 3 (corrigido, mês 43)", iguais: 59, toleradas: 241, divergentes: 0, porta: "fechada" },
+    { nome: "Rodada 4 (corrigido, mês 44)", iguais: 64, toleradas: 236, divergentes: 0, porta: "liberada" }
+  ];
+  let s = 0;
+  function render() {
+    document.querySelectorAll("[data-s]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.s === s));
+    const r = RODADAS[s];
+    $("tab").innerHTML =
+      "<tr><td>Iguais</td><td class='n'>" + r.iguais + "</td></tr>" +
+      "<tr><td>Toleradas (centavos de arredondamento)<div class='why'>dentro de 1 centavo por linha de venda</div></td><td class='n'>" + r.toleradas + "</td></tr>" +
+      "<tr><td>Divergentes<div class='why'>bloqueiam o corte</div></td><td class='n'>" + r.divergentes + "</td></tr>";
+    $("verdict").className = "verdict " + (r.porta === "liberada" ? "ok" : "bad");
+    $("verdict").textContent = r.nome + ": porta " + r.porta + (r.divergentes > 0
+      ? ". " + r.divergentes + " vendedores ainda recebem valor diferente do legado."
+      : ". Nenhuma divergência nesta rodada.");
+  }
+  document.querySelectorAll("[data-s]").forEach(b => b.addEventListener("click", () => { s = +b.dataset.s; render(); }));
+  render();
+})();
+</script>
+</html>

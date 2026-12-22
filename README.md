@@ -55,6 +55,8 @@ Na IDE, abra a pasta como projeto Maven (pelo `pom.xml`) e rode o `main` de qual
 | 19 | Load testing | Qualidade e testes | A plataforma do exemplo 17 sob teste fechado e aberto, rampa, soluço com repetição e percentis | `testing/load` | [docs](docs/testing/19-load-testing.html) |
 | 20 | Arquitetura orientada a eventos: coreografia e orquestração | Arquitetura de software | Um pedido (reservar, cobrar, despachar) por coreografia e por saga, com atraso na rede e queda do pagamento | `architecture/events` | [docs](docs/architecture/20-event-driven.html) |
 | 21 | Vertical Slice Architecture | Arquitetura de software | A API de reservas do #01 em camadas e em fatias, com o mesmo pedido de mudança e os mesmos testes | `architecture/slices` | [docs](docs/architecture/21-vertical-slices.html) |
+| 22 | Branch by Abstraction | Arquitetura de software | Um cálculo de preços usado por checkout, cotação e relatório, trocado atrás de uma costura e de uma flag por chamador | `architecture/branchbyabstraction` | [docs](docs/architecture/22-branch-by-abstraction.html) |
+| 23 | Parallel run | Arquitetura de software | Um motor de comissões rodado ao lado do legado sobre o mesmo mês, com rodadas comparadas e uma porta de corte | `architecture/parallelrun` | [docs](docs/architecture/23-parallel-run.html) |
 
 ## Estrutura
 
@@ -79,7 +81,7 @@ Para adicionar um exemplo: crie o pacote com a `XxxDemo`, registre uma linha em 
 
 ## Notas sobre a trilha
 
-Os 21 exemplos planejados estão implementados. A trilha **Conectividade bancária** (11 a 17) tem um simulador de bancos próprio, reaproveitado pelo 18 e pelo 19.
+Os 21 exemplos planejados estão implementados, e os exemplos 22 e 23 vêm da análise de lacunas de Arquitetura (migração gradual e comparação paralela antes do corte). A trilha **Conectividade bancária** (11 a 17) tem um simulador de bancos próprio, reaproveitado pelo 18 e pelo 19.
 
 O simulador de bancos fica num pacote compartilhado (`connectivity/simulator`), e não dentro de um exemplo. Ele já nasceu determinístico, para o #18 poder usá-lo sem refatorar a trilha: relógio injetado, falhas (timeout, duplicação, reordenação, arquivo repetido) sorteadas por um `Random` com seed e nenhuma dependência do escalonador de threads.
 

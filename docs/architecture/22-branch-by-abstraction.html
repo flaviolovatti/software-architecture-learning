@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Branch by Abstraction · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html" aria-current="page">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 22</span>
+  <h1>Branch by Abstraction</h1>
+  <p class="lede">Trocar um cálculo usado por vários chamadores sem branch de longa duração: primeiro a costura, depois o código novo atrás de uma flag, e cada chamador muda quando decidir.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Quantos pedidos cada fase da flag manda para o código novo?</h2>
+  <p class="hint">Escolha a fase da flag do checkout. Os números vêm da mesma regra de roteamento da demo real: 1.000 pedidos alternando sku, quantidade e canal. A quantidade por fase foi conferida com o mesmo hash do Roteador.</p>
+  <div class="sim" id="sim">
+    <div class="toolbar">
+      <div><span class="group-label">Fase da flag do checkout</span>
+        <div class="seg" id="stage">
+          <button data-s="0" aria-pressed="true">0%: só legado</button>
+          <button data-s="1" aria-pressed="false">10%</button>
+          <button data-s="2" aria-pressed="false">100%</button>
+          <button data-s="3" aria-pressed="false">Voltou para 0%</button>
+        </div></div>
+    </div>
+    <div class="board">
+      <div class="card"><h3>Pedidos de 1.000 <span>por fase</span></h3>
+        <table class="quotes"><thead><tr><th>Medida</th><th class="n">Valor</th></tr></thead>
+        <tbody id="tab"></tbody></table></div>
+      <div class="card"><h3>O que mudou</h3>
+        <div class="verdict" id="verdict"></div></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o cálculo é chamado direto, e trocá-lo é trocar tudo de uma vez</h2>
+  <p>O checkout chama a função de cálculo. Se a cotação e o relatório também chamam, a troca vira uma mudança grande, que só pode ser feita num branch que fica aberto por semanas. Esse branch diverge da linha principal e o merge vira um evento.</p>
+  <div class="codecol"><span class="file-tag">ANTES · CheckoutAcoplado.java</span><pre><code>/**
+ * Antes: o checkout chama o cálculo diretamente. Trocar o cálculo significa mexer aqui, na cotação,
+ * no relatório e em todo lugar que chama CalculoLegado.total(Pedido), tudo de uma vez.
+ */
+public final class CheckoutAcoplado {
+
+    public long finalizar(Pedido p) {
+        return CalculoLegado.total(p);
+    }
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Uma costura, dois motores atrás dela e uma flag por chamador</h2>
+  <p>Os chamadores conhecem só a interface <code>MotorDePrecos</code>. Por trás dela, o <code>MotorLegado</code> e o <code>MotorNovo</code> convivem no mesmo branch. Um <code>Roteador</code> por chamador consulta a flag e escolhe o motor para cada pedido. O hash do id garante que o mesmo pedido sempre caia no mesmo motor.</p>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: a costura, o roteador e um chamador que não sabe qual motor calcula</h2>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">MotorDePrecos.java</span><pre><code>/**
+ * A costura: o único tipo que os chamadores conhecem. Por trás dela, o cálculo antigo e o novo
+ * convivem no mesmo código, e cada chamador muda de um para o outro quando decidir.
+ */
+public interface MotorDePrecos {
+
+    long total(Pedido pedido);
+}</code></pre></div>
+    <div class="codecol"><span class="file-tag">Roteador.java</span><pre><code>public final class Roteador implements MotorDePrecos {
+
+    @Override
+    public long total(Pedido p) {
+        boolean vaiParaONovo = Math.floorMod(p.id().hashCode(), 100) &lt; flags.de(chamador);
+        return vaiParaONovo ? novo.total(p) : legado.total(p);
+    }
+}</code></pre></div>
+  </div>
+  <p>Ligar um chamador é uma chamada: <code>flags.ligar("checkout", 10)</code>. Desligar é <code>flags.ligar("checkout", 0)</code>. O código novo já está em produção desde o primeiro dia, desligado.</p>
+</section>
+
+<section aria-labelledby="demo-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="demo-h">Saída real da demo</h2>
+  <p class="hint">Cinco cenários, rodados de verdade com <code>java -cp</code> sobre o código do exemplo.</p>
+  <pre class="where">================================================================================
+1. A costura: o cálculo passa a ser chamado por interface, sem mudar o resultado
+================================================================================
+  1.000 pedidos calculados pelo caminho antigo e pela costura: 0 diferenças
+  o refatoramento é seguro: o comportamento não mudou, só a forma de chamar.
+  a chamada antiga ainda existe no código: R$ 19,99
+
+================================================================
+2. O código novo entra no branch principal, desligado para todos
+================================================================
+  implementações de cálculo no código: 2 (legado e novo), ambas compiladas no mesmo build
+  pedidos que o motor novo calculou em produção: 0 de 1.000 (flag em 0%)
+  o branch não ficou aberto por semanas: o código novo é integrado todo dia.
+  um pedido de teste, pelo roteador com a flag desligada: R$ 46,55
+
+==============================================================
+3. Ligar por chamador: o checkout primeiro, o relatório depois
+==============================================================
+  checkout em  10%: 20 pedidos cobrados diferente do legado (centavos de arredondamento: canal app, produto B, quantidade ímpar)
+  checkout em 100%: 166 pedidos cobrados diferente do legado (centavos de arredondamento: canal app, produto B, quantidade ímpar)
+  relatório: fica em 0% até o time decidir a regra de arredondamento (faturamento: R$ 46.652,99)
+
+========================================================
+4. Voltar atrás: uma linha, sem redeploy do sistema todo
+========================================================
+  flag do checkout de volta para 0%: 0 diferenças em relação ao legado
+  o que foi feito para voltar foi só mudar a configuração, sem reimplantar nada.
+
+========================================================================================
+5. Remoção: quando todos os chamadores estiverem em 100% por um tempo, apaga-se o antigo
+========================================================================================
+  checklist antes de apagar o legado:
+    · checkout e cotação em 100% por pelo menos 30 dias, sem incidente de preço
+    · relatório com a regra de arredondamento decidida e aplicada
+    · trocar o Roteador pelo MotorNovo nos construtores dos chamadores
+    · apagar MotorLegado, CalculoLegado, Flags e o Roteador
+  a costura continua lá. Ela foi o que tornou a troca gradual e reversível.</pre>
+</section>
+
+<section aria-labelledby="lim-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="lim-h">O que a técnica não resolve sozinha</h2>
+  <p>A costura não decide a regra. Na demo, o relatório fica no legado porque a regra de arredondamento é uma decisão de negócio, e nenhuma flag resolve isso. Ela também cria código temporário: a flag e os dois motores precisam ser removidos depois, ou a costura vira uma gaveta de caminhos mortos. E ligar um chamador não prova que o novo está certo; para isso é preciso a comparação de paridade, que é o próximo exemplo, o parallel run.</p>
+</section>
+
+<section aria-labelledby="ent-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="ent-h">Perguntas</h2>
+  <ol>
+    <li>Por que a costura é mais segura do que um branch de longa duração para trocar um cálculo usado em vários lugares?</li>
+    <li>Quais são os riscos de deixar uma flag ligada por muito tempo, e como você evitaria que ela vire configuração permanente?</li>
+    <li>Como você decidiria o que fazer com as diferenças de arredondamento: corrigir o novo, corrigir o legado ou aceitar a mudança como regra nova?</li>
+  </ol>
+</section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  // Números da demo real: pedidos no motor novo e cobranças diferentes do legado, de 1.000 pedidos.
+  const FASES = [
+    { nome: "0%: só legado", novo: 0, difs: 0, nota: "o motor novo está no código, mas não calcula nenhum pedido" },
+    { nome: "10%", novo: 120, difs: 20, nota: "o checkout já usa o motor novo, e alguns pedidos do canal app mudam em centavos" },
+    { nome: "100%", novo: 1000, difs: 166, nota: "todo o checkout usa o motor novo; as diferenças de centavos ficam visíveis em volume" },
+    { nome: "voltou para 0%", novo: 0, difs: 0, nota: "uma linha de configuração devolveu o checkout ao legado" }
+  ];
+  let s = 0;
+  function render() {
+    document.querySelectorAll("[data-s]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.s === s));
+    const f = FASES[s];
+    $("tab").innerHTML =
+      "<tr><td>Pedidos calculados pelo motor novo</td><td class='n'>" + f.novo + "</td></tr>" +
+      "<tr><td>Cobrados diferente do legado</td><td class='n'>" + f.difs + "</td></tr>";
+    $("verdict").className = "verdict " + (f.difs === 0 ? "ok" : "bad");
+    $("verdict").textContent = f.nota + ".";
+  }
+  document.querySelectorAll("[data-s]").forEach(b => b.addEventListener("click", () => { s = +b.dataset.s; render(); }));
+  render();
+})();
+</script>
+</html>
