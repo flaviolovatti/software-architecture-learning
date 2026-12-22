@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitetura orientada a eventos · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 10px; white-space: pre-line; }
+.pedidos { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px; }
+.pedidos button { aspect-ratio: 1; padding: 0; border-radius: 2px; min-width: 0; border: 1px solid; }
+.pedidos .ok { background: var(--ok-soft); border-color: var(--ok); }
+.pedidos .cx { background: var(--code-bg); border-color: var(--line); }
+.pedidos .warn { background: var(--warn-soft); border-color: var(--warn); }
+.pedidos .bad { background: var(--bad); border-color: var(--bad); }
+.pedidos .sel { outline: 2px solid var(--fg); outline-offset: 1px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 10px 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+.legenda { font-size: .78rem; color: var(--muted); margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid; margin-right: 5px; vertical-align: -1px; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html" aria-current="page">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 20</span>
+  <h1>Arquitetura orientada a eventos: coreografia e orquestração</h1>
+  <p class="lede">Um pedido passa por três serviços: o estoque reserva, o pagamento cobra e a entrega despacha. Se a entrega recusa, alguém precisa estornar e devolver a unidade. Na coreografia, cada serviço reage ao evento do anterior e ninguém coordena, então a ordem dos passos e as compensações ficam espalhadas pelas assinaturas. Na orquestração, uma saga manda um comando por vez, espera a resposta e desfaz o que já foi feito. Este exemplo liga os mesmos serviços das duas formas e compara o que cada uma deixa para trás.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">1.000 pedidos pelo mesmo broker</h2>
+  <p class="hint">Cada quadrado é um pedido. Vermelho é problema: uma unidade presa a um pedido cancelado, ou o painel dizendo algo diferente do que aconteceu. Clique num quadrado para ver o que o serviço de pedidos sabe dele e, ao lado, o que de fato aconteceu juntando os logs de todos os serviços.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Forma</span>
+    <div class="seg"><button data-f="core" aria-pressed="true">Coreografia</button><button data-f="saga" aria-pressed="false">Orquestração: saga</button></div></div>
+  <div><span class="group-label">Rede</span>
+    <div class="seg"><button data-a="1" aria-pressed="true">Atrasa de 1 a 4 s</button><button data-a="0" aria-pressed="false">Sem atraso</button></div></div>
+  <div><span class="group-label">Pagamento</span>
+    <div class="seg"><button data-q="0" aria-pressed="true">No ar</button><button data-q="1" aria-pressed="false">Fora do ar do segundo 200 ao 320</button></div></div>
+  <div><span class="group-label">Na coreografia</span>
+    <div class="seg"><button data-c="0" aria-pressed="true">Como está</button><button data-c="1" aria-pressed="false">O estoque também ouve EntregaRecusada</button></div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Os pedidos</h3>
+    <p class="state-big" id="resumo"></p>
+    <div class="pedidos" id="pedidos"></div>
+    <p class="legenda"><span><i style="background:var(--ok-soft);border-color:var(--ok)"></i>despachado</span><span><i style="background:var(--code-bg);border-color:var(--line)"></i>cancelado e desfeito</span><span><i style="background:var(--warn-soft);border-color:var(--warn)"></i>cliente esperou mais de 60 s</span><span><i style="background:var(--bad);border-color:var(--bad)"></i>problema</span></p>
+    <dl class="kv" id="kv"></dl></div>
+  <div class="card"><h3 id="p-titulo">Um pedido</h3>
+    <p class="state-big" id="p-big"></p>
+    <div class="seg" style="margin-bottom:10px"><button id="b-sabe" aria-pressed="true">O que o serviço de pedidos sabe</button><button id="b-tudo" aria-pressed="false">Todos os logs juntos</button><button id="b-prox">Próximo com problema</button></div>
+    <pre class="log" id="p-log"></pre></div>
+</div>
+<div class="verdict" id="verdict"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: cada serviço ouve o anterior</h2>
+  <p>A coreografia é o jeito natural de começar. O estoque ouve <code>PedidoCriado</code>, o pagamento ouve <code>EstoqueReservado</code>, a entrega ouve <code>PagamentoAprovado</code>. Nenhum serviço conhece o processo inteiro, e acrescentar um interessado é só uma assinatura a mais. A entrega entrou depois, com a recusa por CEP. Quem a adicionou fez o pagamento ouvir <code>EntregaRecusada</code> para estornar, e esqueceu do estoque.</p>
+  <div class="codecol"><span class="file-tag">ANTES · Coreografia.java</span><pre><code><span class="c">// Estoque: reserva quando o pedido é criado, devolve quando o pagamento é recusado</span>
+b.assinar("Estoque", "PedidoCriado", m -&gt; {
+    String recusa = s.estoque().reservar(m.pedido());
+    b.publicar("Estoque", recusa == null ? "EstoqueReservado" : "EstoqueEsgotado", m.pedido(), recusa);
+});
+b.assinar("Estoque", "PagamentoRecusado", m -&gt; s.estoque().liberar(m.pedido().id()));
+<span class="c">// (e EntregaRecusada? quem adicionou a entrega não sabia que o estoque precisava ouvir)</span>
+
+<span class="c">// Pagamento: cobra quando o estoque reserva, estorna quando a entrega recusa</span>
+b.assinar("Pagamento", "EstoqueReservado", m -&gt; {
+    String recusa = s.pagamento().cobrar(m.pedido());
+    b.publicar("Pagamento", recusa == null ? "PagamentoAprovado" : "PagamentoRecusado", m.pedido(), recusa);
+});
+b.assinar("Pagamento", "EntregaRecusada", m -&gt; s.pagamento().estornar(m.pedido().id()));
+
+<span class="c">// Entrega: despacha quando o pagamento é aprovado</span>
+b.assinar("Entrega", "PagamentoAprovado", m -&gt; {
+    String recusa = s.entrega().despachar(m.pedido());
+    b.publicar("Entrega", recusa == null ? "PedidoDespachado" : "EntregaRecusada", m.pedido(), recusa);
+});
+
+<span class="c">// Notificações: o cliente sabe do fim por um de quatro eventos</span>
+<span class="k">for</span> (String fim : List.of("PedidoDespachado", "EstoqueEsgotado", "PagamentoRecusado", "EntregaRecusada")) {
+    b.assinar("Notificações", fim, m -&gt; s.notificacoes().avisar(m.pedido().id(), b.agora(),
+            m.motivo() == null ? "concluído" : m.motivo()));
+}
+
+<span class="c">// Pedidos: o painel mostra o último evento que chegou</span>
+<span class="k">for</span> (String nome : ORDEM) {
+    b.assinar("Pedidos", nome, m -&gt; {
+        painel.put(m.pedido().id(), STATUS.get(nome));
+        historia.get(m.pedido().id()).add(String.format("%4d s  painel: %s (%s)", b.agora(), STATUS.get(nome), nome));
+    });
+}</code></pre></div>
+  <ul>
+    <li><b>A compensação esquecida não dá erro.</b> Cada CEP recusado deixa uma unidade reservada para sempre: são 55 em 1.000 pedidos. Depois, essas unidades viram falta: 9 pedidos a mais são cancelados por "esgotado" com o produto na prateleira. Nenhum serviço está errado sozinho. O defeito está numa assinatura que não existe.</li>
+    <li><b>O painel mostra o último evento que chegou.</b> <code>PagamentoAprovado</code> e <code>PedidoDespachado</code> saem com poucos segundos de diferença e chegam ao painel em qualquer ordem. Com atraso na rede, 73 pedidos terminam com o status errado no painel, como o despachado que aparece como "pago". Sem atraso, nenhum. Para acertar, o serviço de pedidos teria que conhecer a ordem dos passos, que a coreografia não escreve em lugar nenhum.</li>
+    <li><b>A ordem dos passos está em cinco lugares.</b> Para cobrar antes de reservar, mudam o estoque, o pagamento, a entrega, as notificações e o painel. São todos os serviços que ouvem eventos do estoque ou do pagamento.</li>
+    <li><b>Ninguém percebe um pedido parado.</b> Com o pagamento fora do ar por 2 minutos, os pedidos esperam com o estoque reservado. O cliente espera até 130 s sem saber de nada, porque não existe um lugar que saiba que um pedido devia ter andado.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Uma teia de eventos contra uma estrela de comandos</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 320" role="img" aria-label="À esquerda, a coreografia: Pedidos publica PedidoCriado para o Estoque; o Estoque publica EstoqueReservado para o Pagamento; o Pagamento publica PagamentoAprovado para a Entrega e PagamentoRecusado de volta ao Estoque; a Entrega publica EntregaRecusada para o Pagamento, e a seta da Entrega para o Estoque, que devolveria a unidade, não existe. À direita, a orquestração: uma saga no serviço de pedidos manda comandos para Estoque, Pagamento e Entrega e recebe as respostas. Os participantes não se conhecem. O resultado vira um evento para as notificações.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="10" y="22" class="t-accent">Coreografia</text>
+  <rect x="10" y="40" width="130" height="46" rx="10" class="box-soft"/><text x="75" y="68" text-anchor="middle" class="t-title">Pedidos</text>
+  <rect x="200" y="40" width="120" height="46" rx="10" class="box-soft"/><text x="260" y="68" text-anchor="middle" class="t-title">Estoque</text>
+  <rect x="200" y="190" width="120" height="46" rx="10" class="box-soft"/><text x="260" y="218" text-anchor="middle" class="t-title">Pagamento</text>
+  <rect x="10" y="190" width="130" height="46" rx="10" class="box-soft"/><text x="75" y="218" text-anchor="middle" class="t-title">Entrega</text>
+  <path d="M140 63 H198" class="edge" marker-end="url(#ar)"/><text x="170" y="34" text-anchor="middle" class="t-small">PedidoCriado</text>
+  <path d="M252 86 V188" class="edge" marker-end="url(#ar)"/><path d="M268 188 V88" class="edge" marker-end="url(#ar)"/>
+  <text x="276" y="128" class="t-small">EstoqueReservado ↓</text><text x="276" y="156" class="t-small">PagamentoRecusado ↑</text>
+  <path d="M198 206 H142" class="edge" marker-end="url(#ar)"/><text x="170" y="184" text-anchor="middle" class="t-small">PagamentoAprovado</text>
+  <path d="M142 224 H198" class="edge" marker-end="url(#ar)"/><text x="170" y="254" text-anchor="middle" class="t-small">EntregaRecusada</text>
+  <path d="M118 190 L214 88" class="edge-dash" style="stroke:var(--bad)" marker-end="url(#ar)"/>
+  <text x="80" y="132" text-anchor="middle" class="t-small" style="fill:var(--bad)">EntregaRecusada</text><text x="80" y="148" text-anchor="middle" class="t-small" style="fill:var(--bad)">(ninguém ligou)</text>
+  <text x="10" y="290" class="t-small">e o painel de Pedidos ouve os sete eventos,</text><text x="10" y="306" class="t-small">na ordem em que chegarem</text>
+  <text x="410" y="22" class="t-accent">Orquestração</text>
+  <rect x="410" y="40" width="110" height="46" rx="10" class="box-soft"/><text x="465" y="68" text-anchor="middle" class="t-title">Estoque</text>
+  <rect x="535" y="40" width="110" height="46" rx="10" class="box-soft"/><text x="590" y="68" text-anchor="middle" class="t-title">Pagamento</text>
+  <rect x="660" y="40" width="110" height="46" rx="10" class="box-soft"/><text x="715" y="68" text-anchor="middle" class="t-title">Entrega</text>
+  <rect x="490" y="168" width="200" height="64" rx="12" class="box-accent"/>
+  <text x="590" y="196" text-anchor="middle" class="t-title">Saga do pedido</text><text x="590" y="216" text-anchor="middle" class="t-small">no serviço de pedidos</text>
+  <path d="M528 168 L458 88" class="edge" marker-end="url(#ar)"/><path d="M478 88 L548 168" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M582 168 V88" class="edge" marker-end="url(#ar)"/><path d="M598 88 V168" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M632 168 L702 88" class="edge" marker-end="url(#ar)"/><path d="M722 88 L652 168" class="edge-dash" marker-end="url(#ar)"/>
+  <text x="410" y="266" class="t-small">— comando: ReservarEstoque, Cobrar, Despachar</text>
+  <text x="410" y="286" class="t-small">┄ resposta: o evento do participante</text>
+  <text x="410" y="306" class="t-small">o resultado vira evento: PedidoConcluido, PedidoCancelado</text>
+</svg>
+</div><figcaption>Os participantes respondem com os mesmos eventos da coreografia. O que muda é quem decide o próximo passo. Na coreografia, a decisão está na assinatura de cada serviço. Na orquestração, está num só lugar, que sabe onde cada pedido está, quanto tempo faz que ele espera e o que é preciso desfazer.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: uma saga por pedido, com compensações e prazo</h2>
+  <p>A saga é uma máquina de estados (o mesmo desenho do exemplo 11). Cada resposta só vale no passo que a espera. Uma resposta atrasada, ou a resposta de um comando repetido, chega num passo que não a espera e é ignorada. É isso que o painel da coreografia não conseguia fazer.</p>
+  <div class="codecol"><span class="file-tag">SagaDoPedido.java</span><pre><code><span class="k">private</span> <span class="k">void</span> responder(Mensagem m) {
+    Instancia s = sagas.get(m.pedido().id());
+    String r = m.nome();
+    anotar(s, "recebe " + r + (m.motivo() == null ? "" : " (" + m.motivo() + ")"));
+    <span class="k">if</span> (s.passo == Passo.RESERVAR &amp;&amp; r.equals("EstoqueReservado")) {
+        avancar(s, Passo.COBRAR);
+    } else <span class="k">if</span> (s.passo == Passo.RESERVAR &amp;&amp; r.equals("EstoqueEsgotado")) {
+        terminar(s, Passo.CANCELADO, m.motivo());
+        b.publicar("Pedidos", "PedidoCancelado", s.p, m.motivo());
+    } else <span class="k">if</span> (s.passo == Passo.COBRAR &amp;&amp; r.equals("PagamentoAprovado")) {
+        avancar(s, Passo.DESPACHAR);
+    } else <span class="k">if</span> (s.passo == Passo.COBRAR &amp;&amp; r.equals("PagamentoRecusado")) {
+        compensar(s, m.motivo(), "LiberarEstoque");
+    } else <span class="k">if</span> (s.passo == Passo.DESPACHAR &amp;&amp; r.equals("PedidoDespachado")) {
+        terminar(s, Passo.CONCLUIDO, null);
+    } else <span class="k">if</span> (s.passo == Passo.DESPACHAR &amp;&amp; r.equals("EntregaRecusada")) {
+        compensar(s, m.motivo(), "Estornar", "LiberarEstoque");        <span class="c">// desfaz na ordem inversa</span>
+    } else <span class="k">if</span> (s.passo == Passo.COMPENSAR &amp;&amp; s.pendentes.remove(CONFIRMA.get(r))) {
+        <span class="k">if</span> (s.pendentes.isEmpty()) {
+            terminar(s, Passo.CANCELADO, s.motivo);                  <span class="c">// tudo desfeito</span>
+        }
+    } else {
+        anotar(s, "  ignora: chegou tarde, o passo agora é " + s.passo);     <span class="c">// atrasada ou de um reenvio</span>
+    }
+}</code></pre></div>
+  <p>Os participantes ficam mais simples do que na coreografia: cada um ouve só os próprios comandos e não sabe o que vem antes nem depois. Todos são idempotentes. E a compensação que chega antes do comando fica anotada, para que a cobrança atrasada seja recusada em vez de cobrar um pedido já cancelado.</p>
+  <div class="codecol"><span class="file-tag">Participantes.java</span><pre><code><span class="k">static</span> <span class="k">void</span> ligar(Servicos s) {
+    Broker b = s.broker();
+    b.assinar("Estoque", "ReservarEstoque", m -&gt; {
+        String recusa = s.estoque().reservar(m.pedido());
+        b.publicar("Estoque", recusa == null ? "EstoqueReservado" : "EstoqueEsgotado", m.pedido(), recusa);
+    });
+    b.assinar("Estoque", "LiberarEstoque", m -&gt; {
+        s.estoque().liberar(m.pedido().id());
+        b.publicar("Estoque", "EstoqueLiberado", m.pedido(), null);
+    });
+    b.assinar("Pagamento", "Cobrar", m -&gt; {
+        String recusa = s.pagamento().cobrar(m.pedido());
+        b.publicar("Pagamento", recusa == null ? "PagamentoAprovado" : "PagamentoRecusado", m.pedido(), recusa);
+    });
+    b.assinar("Pagamento", "Estornar", m -&gt; {
+        s.pagamento().estornar(m.pedido().id());
+        b.publicar("Pagamento", "PagamentoEstornado", m.pedido(), null);
+    });
+    b.assinar("Entrega", "Despachar", m -&gt; {
+        String recusa = s.entrega().despachar(m.pedido());
+        b.publicar("Entrega", recusa == null ? "PedidoDespachado" : "EntregaRecusada", m.pedido(), recusa);
+    });
+}</code></pre></div>
+  <p>O prazo é o que a coreografia não tem. Sem resposta em 10 s, a saga repete o comando. Na terceira vez, desiste, avisa o cliente e desfaz. O despacho é a exceção: mercadoria despachada não tem desfazer, então ali a saga só pode insistir. A compensação manda estornar mesmo quando a cobrança não respondeu, porque sem resposta não dá para saber se ela aconteceu.</p>
+  <div class="codecol"><span class="file-tag">SagaDoPedido.java · o prazo</span><pre><code>@Override
+<span class="k">public</span> <span class="k">void</span> segundo(long agora) {
+    <span class="k">for</span> (Instancia s : sagas.values()) {
+        <span class="k">if</span> (s.passo == Passo.CONCLUIDO || s.passo == Passo.CANCELADO || agora - s.desde &lt; PRAZO) {
+            continue;
+        }
+        <span class="k">if</span> (s.passo == Passo.COMPENSAR) {
+            anotar(s, "sem confirmação em " + PRAZO + " s: desfaz de novo");
+            s.desde = agora;
+            s.pendentes.forEach(c -&gt; b.publicar("Pedidos", c, s.p, null));
+        } else <span class="k">if</span> (s.passo == Passo.DESPACHAR || s.envios &lt; ENVIOS) {
+            anotar(s, "sem resposta em " + PRAZO + " s: repete");          <span class="c">// o despacho não tem desfazer</span>
+            enviar(s);
+        } else <span class="k">if</span> (s.passo == Passo.RESERVAR) {
+            compensar(s, "o estoque não respondeu", "LiberarEstoque");
+        } else {
+            compensar(s, "o " + QUEM.get(s.passo) + " não respondeu", "Estornar", "LiberarEstoque");
+        }
+    }
+}</code></pre></div>
+  <p>O preço aparece na queda do pagamento. A saga avisa todos os clientes em até 42 s, e a coreografia leva até 130 s. Mas a saga cancela 191 pedidos que dariam certo se esperassem. Em 162 deles, a cobrança chega quando o pagamento volta e é estornada logo em seguida. Nos outros 29, o estorno chega antes e bloqueia a cobrança. Nenhum cliente fica pagando por pedido não despachado, mas alguns veem a cobrança e o estorno no extrato.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Coreografia é a escolha certa para avisar</h3><p>Notificações, analytics, busca, cache: quem só quer saber que algo aconteceu deve ouvir um evento, sem ninguém coordenar. A saga deste exemplo publica o resultado justamente para eles.</p></div><div class="note warn"><h3>O orquestrador vira dependência</h3><p>Ele precisa estar no ar, guardar o estado de cada saga sem perder nada e evoluir com cuidado. Uma saga em andamento não pode quebrar porque a versão nova mudou os passos.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Isolamento. Entre a cobrança e o estorno, outro processo pode ver o pedido cobrado. Saga é consistência eventual com compensação, não uma transação distribuída. O que não pode ser visto pela metade precisa de outro desenho.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Um processo com três ou mais passos que podem falhar, compensações que alguém já esqueceu uma vez, ou a pergunta "onde está o pedido?" que ninguém responde sem abrir quatro logs.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Agregados (exemplo 02)</td><td>O agregado garante a regra dentro de uma transação e publica o fato depois do commit. A saga começa onde essa transação acaba: quando o processo atravessa serviços.</td></tr>
+    <tr><td>Monolito modular (exemplo 04)</td><td>Fatos entre módulos no mesmo processo. Ali, a coreografia funciona bem porque a transação é uma só; aqui, cada serviço tem a sua.</td></tr>
+    <tr><td>Máquina de estados (exemplo 11)</td><td>A saga é uma máquina de estados por pedido, com a mesma regra: a resposta que não cabe no estado atual é ignorada, não aplicada.</td></tr>
+    <tr><td>Idempotência e webhooks (exemplos 12 e 13)</td><td>A saga repete comandos e o broker entrega pelo menos uma vez, então cada participante precisa ser idempotente. O outbox e o inbox do 13 são o que garante que o evento sai e entra uma vez.</td></tr>
+    <tr><td>Deterministic simulation testing (exemplo 18)</td><td>A demo é uma simulação com semente: atrasos, recusas e a queda são sorteados, e as invariantes (nenhuma unidade presa, nenhum cliente pagando sem entrega) são conferidas no fim.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A orquestração de processos longos virou uma categoria de produto, em geral depois de uma fase de coreografia que ficou difícil de acompanhar.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix</span><h3>Conductor</h3>
+      <p><b>Problema:</b> processos de mídia e de conteúdo com muitos passos entre microsserviços, ligados por eventos e difíceis de acompanhar e de mudar.</p>
+      <p><b>Escolha:</b> um orquestrador próprio, o Conductor, com os fluxos descritos num lugar só e os serviços como trabalhadores de tarefas.</p>
+      <p><b>Por quê:</b> visibilidade do estado de cada execução, repetições e prazos controlados por quem coordena, e fluxos que mudam sem mexer em todos os serviços.</p>
+      <p><b>Trade-off:</b> mais um sistema crítico para operar, e o acoplamento passa dos serviços entre si para o fluxo central.</p></div>
+    <div class="case"><span class="who">Uber · Temporal</span><h3>Execução durável</h3>
+      <p><b>Problema:</b> processos que duram minutos ou dias, que precisam sobreviver a quedas de máquina sem perder onde estavam.</p>
+      <p><b>Escolha:</b> o Cadence, criado na Uber, e depois o Temporal, que nasceu dele: o fluxo é escrito como código comum, e a plataforma guarda o histórico e retoma de onde parou.</p>
+      <p><b>Por quê:</b> a saga deste exemplo, com prazos, repetições e compensações, sem escrever a máquina de estados nem a persistência à mão.</p>
+      <p><b>Trade-off:</b> o código do fluxo precisa ser determinístico, como o simulador do exemplo 18, e mudar um fluxo com execuções em andamento exige versionamento.</p></div>
+    <div class="case"><span class="who">AWS</span><h3>Step Functions</h3>
+      <p><b>Problema:</b> coordenar funções e serviços gerenciados sem um servidor de orquestração próprio.</p>
+      <p><b>Escolha:</b> uma máquina de estados declarada em JSON, com <code>Retry</code> e <code>Catch</code> por passo, e a saga feita com estados de compensação.</p>
+      <p><b>Por quê:</b> prazos, repetições e o histórico de cada execução vêm do serviço.</p>
+      <p><b>Trade-off:</b> a lógica do fluxo vive numa linguagem de configuração, presa ao provedor e mais difícil de testar do que código.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kafka, produtor</td><td class="param">chave da mensagem</td><td>mensagens com a mesma chave vão para a mesma partição, em ordem</td><td>sem chave: partições alternadas</td><td>chave por cliente num fluxo por pedido, ou nenhuma: os eventos de um pedido chegam fora de ordem, como no painel da demo</td></tr>
+      <tr><td>Kafka, produtor</td><td class="param"><code>enable.idempotence</code>, <code>acks</code></td><td>sem duplicatas na partição por reenvio do produtor</td><td><code>true</code> e <code>all</code> desde o 3.0</td><td>achar que isso deduplica o consumidor: não deduplica</td></tr>
+      <tr><td>Kafka, consumidor</td><td class="param"><code>enable.auto.commit</code></td><td>confirma o offset sozinho, de tempos em tempos</td><td><code>true</code></td><td>confirmar antes de processar: uma queda no meio perde a mensagem</td></tr>
+      <tr><td>Kafka, consumidor</td><td class="param"><code>max.poll.interval.ms</code></td><td>tempo máximo entre dois polls antes de o consumidor sair do grupo</td><td>300000 (5 min)</td><td>um passo lento dentro do consumidor: rebalanceia, e a mensagem é processada de novo</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@TransactionalEventListener</code></td><td>reage ao evento só depois do commit</td><td><code>phase = AFTER_COMMIT</code></td><td>publicar para o broker ali: se o processo cai depois do commit, o evento some (por isso o outbox)</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>io.debezium.transforms.outbox.EventRouter</code></td><td>lê a tabela de outbox pelo log do banco e publica no tópico</td><td>—</td><td>apagar a linha do outbox na mesma transação sem entender que o log já a capturou</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>StartToCloseTimeout</code>, <code>RetryPolicy</code></td><td>prazo e repetição de cada atividade</td><td>repete sem limite, com backoff</td><td>esquecer que repetir sem limite vale para tudo, até para a atividade que devia desistir e compensar</td></tr>
+      <tr><td>AWS Step Functions</td><td class="param"><code>Retry</code>, <code>Catch</code>, <code>TimeoutSeconds</code></td><td>repetição, desvio para a compensação e prazo do passo</td><td>sem <code>Retry</code>, um erro encerra a execução</td><td>um <code>Catch</code> que só registra e segue: a compensação nunca roda</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">A mesma saga num orquestrador</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">PedidoWorkflowImpl.java · Temporal</span>
+<pre><span class="k">public void</span> processar(Pedido p) {
+    Saga saga = <span class="k">new</span> Saga(<span class="k">new</span> Saga.Options.Builder().build());
+    <span class="k">try</span> {
+<span class="hl">        saga.addCompensation(atividades::liberarEstoque, p);</span>
+        atividades.reservarEstoque(p);
+<span class="hl">        saga.addCompensation(atividades::estornar, p);  <span class="c">// antes de cobrar:</span></span>
+        atividades.cobrar(p);           <span class="c">// sem resposta, pode ter cobrado</span>
+        despacho.despachar(p);          <span class="c">// sem desfazer: repete até ir</span>
+    } <span class="k">catch</span> (ActivityFailure e) {
+        saga.compensate();              <span class="c">// na ordem inversa</span>
+        <span class="k">throw</span> e;
+    }
+}</pre>
+      <p class="hint">A compensação é registrada antes do passo, como na demo: um passo que não respondeu precisa ser desfeito mesmo sem saber se aconteceu. Para isso, o estorno e a liberação têm que aceitar um pedido que nunca foi cobrado ou reservado.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">atividades · prazos por passo</span>
+<pre>atividades = Workflow.newActivityStub(Atividades.<span class="k">class</span>,
+    ActivityOptions.newBuilder()
+        .setStartToCloseTimeout(Duration.ofSeconds(10))
+<span class="hl">        .setRetryOptions(RetryOptions.newBuilder()</span>
+<span class="hl">            .setMaximumAttempts(3).build())   <span class="c">// e desiste</span></span>
+        .build());
+
+despacho = Workflow.newActivityStub(Despacho.<span class="k">class</span>,
+    ActivityOptions.newBuilder()
+        .setStartToCloseTimeout(Duration.ofSeconds(10))
+        .build());                           <span class="c">// repete sem limite</span></pre>
+      <p class="hint">O mesmo prazo de 10 s e as mesmas 3 tentativas da demo. O despacho fica com a política padrão, que repete sem limite, porque depois dele não há como voltar.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">No dia a dia</h2>
+  <div class="notes">
+    <div class="note"><h3>Pergunte onde está o pedido</h3><p>Se a resposta exige abrir os logs de quatro serviços, o processo não tem dono. Uma saga, ou pelo menos um rastreamento com o id do pedido em todos os eventos, responde numa consulta.</p></div>
+    <div class="note"><h3>Alerte sobre o que parou</h3><p>Sagas no mesmo passo há mais tempo que o prazo, por passo e por participante. Na coreografia, não há de onde tirar esse número, e o primeiro alerta é o cliente reclamando.</p></div>
+    <div class="note"><h3>Compensação também falha</h3><p>O estorno pode não responder. A saga repete a compensação até confirmar, e a que esgota as tentativas vai para uma fila de análise humana, nunca para o lixo.</p></div>
+    <div class="note"><h3>Invariantes conferidas todo dia</h3><p>Unidades reservadas para pedidos cancelados, clientes cobrados sem entrega: a reconciliação do exemplo 15 aplicada ao processo. É ela que acha a compensação esquecida da coreografia.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Qual a diferença entre coreografia e orquestração?</summary><p>Na coreografia, cada serviço reage aos eventos dos outros e ninguém coordena. Na orquestração, um coordenador manda comandos e decide o próximo passo pelas respostas. A coreografia acopla menos para avisar. A orquestração deixa o processo visível e as compensações num lugar só.</p></details>
+    <details><summary>O que é uma saga?</summary><p>Uma sequência de transações locais, uma por serviço, em que cada passo tem uma compensação que o desfaz. Se um passo falha, as compensações dos anteriores rodam na ordem inversa. O resultado é consistência eventual, sem transação distribuída.</p></details>
+    <details><summary>Evento ou comando: qual a diferença?</summary><p>Um evento diz que algo aconteceu ("EstoqueReservado"), e quem publica não sabe quem ouve. Um comando pede que algo aconteça ("Cobrar") e tem um destinatário. Na saga, o orquestrador manda comandos e os participantes respondem com eventos.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Por que a saga ignora uma resposta?</summary><p>Porque a resposta pode ser de um comando repetido ou chegar depois do prazo. Ela só vale no passo que a espera. Aplicar qualquer resposta que chegue é o defeito do painel da coreografia, que terminou mostrando "pago" para pedidos despachados.</p></details>
+    <details><summary>O que fazer com um passo que não tem compensação?</summary><p>Deixá-lo para o fim, depois de tudo o que pode falhar, e repeti-lo até dar certo. Na demo, é o despacho. Depois dele, só existe recuperação para frente.</p></details>
+    <details><summary>Saga resolve isolamento?</summary><p>Não. Entre a cobrança e o estorno, o pedido cobrado é visível. As saídas são estados intermediários explícitos ("cobrando", "desfazendo"), um bloqueio semântico como a liberação anotada antes da reserva, e a ordem dos passos, deixando o que é mais difícil de desfazer para depois.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um passo novo entrou no meio do processo e, meses depois, o estoque não bate. O que aconteceu?</summary>
+      <p>O suspeito é uma compensação que ninguém ligou: o passo novo falha, e um serviço anterior não ouve essa falha. Confiro as reservas de pedidos cancelados. Com coreografia, o defeito não aparece em nenhum serviço isolado.</p>
+      <p class="fu"><b>Follow-up:</b> "Como impedir que se repita?" Uma reconciliação diária das invariantes, e as compensações num lugar só, onde o passo novo e o seu desfazer entram juntos.</p>
+      <p class="pit"><b>Erro comum:</b> corrigir só a assinatura que faltou e não criar a verificação.</p></details>
+    <details><summary>O pagamento não respondeu. A saga cancela ou espera?</summary>
+      <p>Depende de quanto custa cada erro. Cancelar cedo avisa o cliente, devolve o estoque e às vezes cobra e estorna. Esperar mantém o estoque preso e o cliente sem resposta. A demo mostra os dois lados: até 42 s de espera e 191 cancelamentos, contra até 130 s e nenhum.</p>
+      <p class="fu"><b>Follow-up:</b> "E se cobrou depois do cancelamento?" O estorno já foi pedido, e o pagamento o aplica na volta. Se o estorno chegou antes, ele fica anotado e bloqueia a cobrança.</p>
+      <p class="pit"><b>Erro comum:</b> não mandar estornar porque "a cobrança não respondeu, então não cobrou".</p></details>
+    <details><summary>Coreografia é sempre pior?</summary>
+      <p>Não. Para avisar quem só quer saber, ela é melhor: notificação, analytics e busca ouvem o resultado sem que ninguém precise coordenar. O problema é usá-la para um processo com passos que dependem uns dos outros e compensações.</p>
+      <p class="fu"><b>Follow-up:</b> "Onde fica a linha?" Quando aparece a primeira compensação, ou quando alguém pergunta em que passo está um pedido.</p>
+      <p class="pit"><b>Erro comum:</b> pôr um orquestrador central para coisas que são só avisos.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 4 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=20
+./mvnw -q compile exec:java -Dexec.args=event-driven</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/events/EventosDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=20</code>.</p>
+  <p class="hint">Cenários: 1.000 pedidos nas duas formas; a história de um pedido contada pelo serviço de pedidos e pelos logs juntos; o mapa de quem ouve quem; e o pagamento fora do ar por 2 minutos. Saída real da demo:</p>
+  <pre class="where">================================================================
+20 · Arquitetura orientada a eventos: coreografia e orquestração
+================================================================
+
+── 1. 1.000 pedidos, a mesma loja, duas formas de ligar os serviços 
+  mensagens chegam entre 1 e 4 s depois de publicadas; 10% dos cartões são recusados, 5% dos CEPs estão fora da área
+  estoque: 10 produtos com 95 unidades cada
+
+                                                       coreografia          saga
+  pedidos despachados                                          828           837
+  cancelados: esgotado                                          11             2
+  cancelados: cartão recusado                                  106           106
+  cancelados: CEP sem cobertura                                 55            55
+  unidades presas a pedidos cancelados                          55             0
+  clientes pagando por pedido não despachado                     0             0
+  painel com o status errado no fim                             73             0
+
+  a coreografia prende uma unidade a cada CEP recusado: quem pôs a entrega esqueceu de o estoque ouvir EntregaRecusada
+  e as unidades presas viram falta: 9 pedidos a mais cancelados por esgotado, com o produto na prateleira
+  o painel erra porque mostra o último evento que chegou; sem atraso na rede, erra 0 vezes, mas as unidades presas continuam 55
+
+── 2. "Onde está o pedido?": o que o serviço de pedidos sabe contar 
+  pedido 12: despachado de verdade, e o painel da coreografia diz "pago"
+
+  coreografia, o painel do serviço de pedidos:
+       8 s  painel: reservado (EstoqueReservado)
+       9 s  painel: criado (PedidoCriado)
+      11 s  painel: concluído (PedidoDespachado)
+      13 s  painel: pago (PagamentoAprovado)
+
+  coreografia, o que aconteceu (juntando os logs de Estoque, Pagamento, Entrega e Pedidos):
+       5 s  Pedidos publica PedidoCriado
+       7 s      Estoque recebe PedidoCriado
+       7 s  Estoque publica EstoqueReservado
+       8 s      Pedidos recebe EstoqueReservado
+       9 s      Pedidos recebe PedidoCriado
+       9 s      Pagamento recebe EstoqueReservado
+       9 s  Pagamento publica PagamentoAprovado
+      10 s      Entrega recebe PagamentoAprovado
+      10 s  Entrega publica PedidoDespachado
+      11 s      Pedidos recebe PedidoDespachado
+      13 s      Pedidos recebe PagamentoAprovado
+
+  saga, o mesmo pedido, contado pelo serviço de pedidos:
+       5 s  manda ReservarEstoque
+      11 s  recebe EstoqueReservado
+      11 s  manda Cobrar
+      15 s  recebe PagamentoAprovado
+      15 s  manda Despachar
+      20 s  recebe PedidoDespachado
+      20 s  concluído
+
+  saga, o pedido 88, com CEP fora da área: a falha no último passo desfaz os dois anteriores
+      43 s  manda ReservarEstoque
+      49 s  recebe EstoqueReservado
+      49 s  manda Cobrar
+      55 s  recebe PagamentoAprovado
+      55 s  manda Despachar
+      60 s  recebe EntregaRecusada (CEP sem cobertura)
+      60 s  desfaz: Estornar, LiberarEstoque (CEP sem cobertura)
+      63 s  recebe EstoqueLiberado
+      65 s  recebe PagamentoEstornado
+      65 s  cancelado: CEP sem cobertura
+
+── 3. Quem conhece quem ────────────────────────────────────────
+  cada linha: o serviço, e de quem são as mensagens que ele ouve (das assinaturas registradas no broker)
+
+  coreografia:
+    Entrega        ouve Pagamento
+    Estoque        ouve Pedidos, Pagamento
+    Notificações   ouve Entrega, Estoque, Pagamento
+    Pagamento      ouve Estoque, Entrega
+    Pedidos        ouve Pedidos, Estoque, Pagamento, Entrega
+
+  saga:
+    Entrega        ouve Pedidos
+    Estoque        ouve Pedidos
+    Notificações   ouve Pedidos
+    Pagamento      ouve Pedidos
+    Pedidos        ouve Estoque, Pagamento, Entrega
+
+  para cobrar antes de reservar, precisa mudar quem ouve mensagens do estoque ou do pagamento:
+    coreografia: Entrega, Estoque, Notificações, Pagamento, Pedidos
+    saga:        Pedidos
+
+── 4. O pagamento fica fora do ar do segundo 200 ao 320 ────────
+  as mensagens esperam por ele no broker e chegam quando ele volta; nada se perde
+
+                                                       coreografia          saga
+  pedidos despachados                                          828           690
+  cancelados porque o pagamento não respondeu                    0           191
+  clientes que esperaram mais de 60 s pelo resultado           138             0
+  a maior espera de um cliente                               130 s          42 s
+  cobranças estornadas                                          55           204
+  clientes pagando por pedido não despachado                     0             0
+
+  na coreografia, ninguém percebe: os pedidos ficam parados com o estoque reservado, e o cliente espera a volta
+  na saga, o prazo vence: 3 tentativas de 10 s, e ela desfaz e avisa. O custo: pedidos que dariam certo são cancelados
+  e, dos 191 cancelados pelo prazo, 162 foram cobrados na volta e estornados em seguida; nos outros 29,
+  o estorno chegou antes da cobrança e a bloqueou. Nenhum cliente ficou pagando, mas alguns viram a cobrança e o estorno</pre>
+</section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const PRODUTOS = 10, UNIDADES = 95, N = 1000, PRAZO = 10, ENVIOS = 3, QUEDA = [200, 320];
+  const cfg = { f: "core", a: "1", q: "0", c: "0" };
+  let sel = null, modo = "sabe", R = null;
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const fmtT = (t, s) => String(t).padStart(4, " ") + " s  " + s;
+
+  function rodar(o) {
+    const rp = rng(20), rb = rng(20 * 31 + 7);
+    const B = { agora: 0, seq: 0, pend: 0, buckets: new Map(), subs: {}, rastro: new Map() };
+    const anotar = (id, s) => { let l = B.rastro.get(id); if (!l) B.rastro.set(id, l = []); l.push(fmtT(B.agora, s)); };
+    const agendar = (q, e) => { let a = B.buckets.get(q); if (!a) B.buckets.set(q, a = []); a.push(e); B.pend++; };
+    B.assinar = (serv, nome, fn) => (B.subs[nome] = B.subs[nome] || []).push([serv, fn]);
+    B.publicar = (de, nome, p, motivo) => {
+      anotar(p.id, de + " publica " + nome + (motivo ? " (" + motivo + ")" : ""));
+      for (const [serv, fn] of B.subs[nome] || []) agendar(B.agora + 1 + (o.atrasa ? Math.floor(rb() * 4) : 0), { seq: B.seq++, serv, fn, m: { nome, p, motivo } });
+    };
+    B.entregar = t => {
+      B.agora = t; const a = B.buckets.get(t); if (!a) return; B.buckets.delete(t); a.sort((x, y) => x.seq - y.seq);
+      for (const e of a) {
+        B.pend--;
+        if (o.queda && e.serv === "Pagamento" && t >= QUEDA[0] && t < QUEDA[1]) { agendar(QUEDA[1], e); continue; }
+        anotar(e.m.p.id, "    " + e.serv + " recebe " + e.m.nome); e.fn(e.m);
+      }
+    };
+    // os participantes, iguais nas duas formas
+    const saldo = new Array(PRODUTOS).fill(UNIDADES), reservas = new Map(), liberados = new Set();
+    const est = {
+      reservar(p) { if (reservas.has(p.id)) return null; if (liberados.has(p.id)) return "pedido já cancelado"; if (!saldo[p.produto]) return "esgotado"; saldo[p.produto]--; reservas.set(p.id, p.produto); return null; },
+      liberar(id) { liberados.add(id); if (reservas.has(id)) { saldo[reservas.get(id)]++; reservas.delete(id); } }
+    };
+    const cobrados = new Set(), estornados = new Set(), devolvidos = new Set();
+    const pag = {
+      cobrar(p) { if (estornados.has(p.id)) return "pedido já cancelado"; if (cobrados.has(p.id)) return null; if (p.cartao) return "cartão recusado"; cobrados.add(p.id); return null; },
+      estornar(id) { if (!estornados.has(id)) { estornados.add(id); if (cobrados.has(id)) devolvidos.add(id); } }
+    };
+    const despachados = new Set();
+    const ent = { despachar(p) { if (despachados.has(p.id)) return null; if (p.cep) return "CEP sem cobertura"; despachados.add(p.id); return null; } };
+    const avisoEm = new Map(), aviso = new Map();
+    const avisar = (id, txt) => { if (!avisoEm.has(id)) { avisoEm.set(id, B.agora); aviso.set(id, txt); } };
+    const fluxo = o.forma === "core" ? coreografia(B, est, pag, ent, avisar, o.corrigida) : saga(B, est, pag, ent, avisar);
+    const pedidos = [];
+    for (let t = 0; pedidos.length < N || B.pend > 0 || t < N / 2 + 120; t++) {
+      B.entregar(t);
+      for (let k = 0; k < 2 && pedidos.length < N; k++) {
+        const p = { id: pedidos.length + 1, produto: Math.floor(rp() * PRODUTOS), cartao: rp() < 0.10, cep: rp() < 0.05, criado: t };
+        pedidos.push(p); fluxo.criar(p);
+      }
+      fluxo.segundo(t);
+    }
+    return pedidos.map(p => {
+      const d = despachados.has(p.id), painel = fluxo.status(p.id);
+      const l = { p, d, preso: !d && reservas.has(p.id), cobrado: !d && cobrados.has(p.id) && !estornados.has(p.id), painel, em: avisoEm.get(p.id), aviso: aviso.get(p.id), devolvido: devolvidos.has(p.id), historia: fluxo.historia(p.id), rastro: (B.rastro.get(p.id) || []).filter(s => !s.includes("Notificações")) };
+      l.errado = painel !== (d ? "concluído" : "cancelado"); l.espera = l.em - p.criado;
+      l.problema = l.preso || l.errado || l.cobrado;
+      return l;
+    });
+  }
+
+  function coreografia(B, est, pag, ent, avisar, corrigida) {
+    const STATUS = { PedidoCriado: "criado", EstoqueReservado: "reservado", PagamentoAprovado: "pago", PedidoDespachado: "concluído", EstoqueEsgotado: "cancelado", PagamentoRecusado: "cancelado", EntregaRecusada: "cancelado" };
+    const painel = new Map(), hist = new Map();
+    B.assinar("Estoque", "PedidoCriado", m => { const r = est.reservar(m.p); B.publicar("Estoque", r ? "EstoqueEsgotado" : "EstoqueReservado", m.p, r); });
+    B.assinar("Estoque", "PagamentoRecusado", m => est.liberar(m.p.id));
+    if (corrigida) B.assinar("Estoque", "EntregaRecusada", m => est.liberar(m.p.id));
+    B.assinar("Pagamento", "EstoqueReservado", m => { const r = pag.cobrar(m.p); B.publicar("Pagamento", r ? "PagamentoRecusado" : "PagamentoAprovado", m.p, r); });
+    B.assinar("Pagamento", "EntregaRecusada", m => pag.estornar(m.p.id));
+    B.assinar("Entrega", "PagamentoAprovado", m => { const r = ent.despachar(m.p); B.publicar("Entrega", r ? "EntregaRecusada" : "PedidoDespachado", m.p, r); });
+    for (const fim of ["PedidoDespachado", "EstoqueEsgotado", "PagamentoRecusado", "EntregaRecusada"]) B.assinar("Notificações", fim, m => avisar(m.p.id, m.motivo || "concluído"));
+    for (const nome of Object.keys(STATUS)) B.assinar("Pedidos", nome, m => { painel.set(m.p.id, STATUS[nome]); hist.get(m.p.id).push(fmtT(B.agora, "painel: " + STATUS[nome] + " (" + nome + ")")); });
+    return {
+      criar(p) { hist.set(p.id, []); B.publicar("Pedidos", "PedidoCriado", p, null); },
+      segundo() {}, status: id => painel.get(id) || "criado", historia: id => hist.get(id)
+    };
+  }
+
+  function saga(B, est, pag, ent, avisar) {
+    B.assinar("Estoque", "ReservarEstoque", m => { const r = est.reservar(m.p); B.publicar("Estoque", r ? "EstoqueEsgotado" : "EstoqueReservado", m.p, r); });
+    B.assinar("Estoque", "LiberarEstoque", m => { est.liberar(m.p.id); B.publicar("Estoque", "EstoqueLiberado", m.p, null); });
+    B.assinar("Pagamento", "Cobrar", m => { const r = pag.cobrar(m.p); B.publicar("Pagamento", r ? "PagamentoRecusado" : "PagamentoAprovado", m.p, r); });
+    B.assinar("Pagamento", "Estornar", m => { pag.estornar(m.p.id); B.publicar("Pagamento", "PagamentoEstornado", m.p, null); });
+    B.assinar("Entrega", "Despachar", m => { const r = ent.despachar(m.p); B.publicar("Entrega", r ? "EntregaRecusada" : "PedidoDespachado", m.p, r); });
+    const COMANDO = { RESERVAR: "ReservarEstoque", COBRAR: "Cobrar", DESPACHAR: "Despachar" }, QUEM = { RESERVAR: "estoque", COBRAR: "pagamento", DESPACHAR: "entrega" };
+    const CONFIRMA = { EstoqueLiberado: "LiberarEstoque", PagamentoEstornado: "Estornar" };
+    const sagas = new Map();
+    const anotar = (s, t) => s.historia.push(fmtT(B.agora, t));
+    const enviar = s => { s.envios++; s.desde = B.agora; anotar(s, "manda " + COMANDO[s.passo] + (s.envios > 1 ? " (" + s.envios + "ª vez)" : "")); B.publicar("Pedidos", COMANDO[s.passo], s.p, null); };
+    const avancar = (s, passo) => { s.passo = passo; s.envios = 0; enviar(s); };
+    const terminar = (s, fim, motivo) => { s.passo = fim; anotar(s, fim === "CONCLUIDO" ? "concluído" : "cancelado: " + motivo); if (fim === "CONCLUIDO") B.publicar("Pedidos", "PedidoConcluido", s.p, null); };
+    const compensar = (s, motivo, ...desfazer) => {
+      s.passo = "COMPENSAR"; s.motivo = motivo; s.desde = B.agora; anotar(s, "desfaz: " + desfazer.join(", ") + " (" + motivo + ")");
+      for (const c of desfazer) { s.pendentes.add(c); B.publicar("Pedidos", c, s.p, null); }
+      B.publicar("Pedidos", "PedidoCancelado", s.p, motivo);
+    };
+    const responder = m => {
+      const s = sagas.get(m.p.id), r = m.nome;
+      anotar(s, "recebe " + r + (m.motivo ? " (" + m.motivo + ")" : ""));
+      if (s.passo === "RESERVAR" && r === "EstoqueReservado") avancar(s, "COBRAR");
+      else if (s.passo === "RESERVAR" && r === "EstoqueEsgotado") { terminar(s, "CANCELADO", m.motivo); B.publicar("Pedidos", "PedidoCancelado", s.p, m.motivo); }
+      else if (s.passo === "COBRAR" && r === "PagamentoAprovado") avancar(s, "DESPACHAR");
+      else if (s.passo === "COBRAR" && r === "PagamentoRecusado") compensar(s, m.motivo, "LiberarEstoque");
+      else if (s.passo === "DESPACHAR" && r === "PedidoDespachado") terminar(s, "CONCLUIDO", null);
+      else if (s.passo === "DESPACHAR" && r === "EntregaRecusada") compensar(s, m.motivo, "Estornar", "LiberarEstoque");
+      else if (s.passo === "COMPENSAR" && s.pendentes.delete(CONFIRMA[r])) { if (!s.pendentes.size) terminar(s, "CANCELADO", s.motivo); }
+      else anotar(s, "  ignora: chegou tarde, o passo agora é " + s.passo);
+    };
+    for (const r of ["EstoqueReservado", "EstoqueEsgotado", "EstoqueLiberado", "PagamentoAprovado", "PagamentoRecusado", "PagamentoEstornado", "PedidoDespachado", "EntregaRecusada"]) B.assinar("Pedidos", r, responder);
+    B.assinar("Notificações", "PedidoConcluido", m => avisar(m.p.id, "concluído"));
+    B.assinar("Notificações", "PedidoCancelado", m => avisar(m.p.id, m.motivo));
+    const NOMES = { CONCLUIDO: "concluído", CANCELADO: "cancelado", RESERVAR: "reservando", COBRAR: "cobrando", DESPACHAR: "despachando", COMPENSAR: "desfazendo" };
+    return {
+      criar(p) { const s = { p, passo: null, desde: 0, envios: 0, motivo: null, pendentes: new Set(), historia: [] }; sagas.set(p.id, s); avancar(s, "RESERVAR"); },
+      segundo(t) {
+        for (const s of sagas.values()) {
+          if (s.passo === "CONCLUIDO" || s.passo === "CANCELADO" || t - s.desde < PRAZO) continue;
+          if (s.passo === "COMPENSAR") { anotar(s, "sem confirmação em " + PRAZO + " s: desfaz de novo"); s.desde = t; s.pendentes.forEach(c => B.publicar("Pedidos", c, s.p, null)); }
+          else if (s.passo === "DESPACHAR" || s.envios < ENVIOS) { anotar(s, "sem resposta em " + PRAZO + " s: repete"); enviar(s); }
+          else if (s.passo === "RESERVAR") compensar(s, "o estoque não respondeu", "LiberarEstoque");
+          else compensar(s, "o " + QUEM[s.passo] + " não respondeu", "Estornar", "LiberarEstoque");
+        }
+      },
+      status: id => NOMES[sagas.get(id).passo], historia: id => sagas.get(id).historia
+    };
+  }
+
+  const fmt = x => x.toLocaleString("pt-BR");
+  const conta = f => R.filter(f).length;
+  function classe(l) { return l.problema ? "bad" : l.espera > 60 ? "warn" : l.d ? "ok" : "cx"; }
+
+  function mostrar() {
+    const l = R[sel - 1];
+    document.querySelectorAll("#pedidos button").forEach((b, i) => b.classList.toggle("sel", i === sel - 1));
+    $("b-sabe").setAttribute("aria-pressed", String(modo === "sabe")); $("b-tudo").setAttribute("aria-pressed", String(modo === "tudo"));
+    $("p-titulo").textContent = "Pedido " + l.p.id;
+    $("p-big").textContent = "de verdade: " + (l.d ? "despachado" : "cancelado (" + l.aviso + ")") + "\npainel: " + l.painel + (l.errado ? "  ✗" : "") +
+      "\no cliente soube em " + l.espera + " s" + (l.preso ? "\nunidade presa no estoque  ✗" : "") + (l.cobrado ? "\ncobrado sem entrega  ✗" : "");
+    $("p-log").textContent = (modo === "sabe" ? l.historia : l.rastro).join("\n");
+  }
+
+  function render() {
+    for (const [k, attr] of [["f", "data-f"], ["a", "data-a"], ["q", "data-q"], ["c", "data-c"]])
+      document.querySelectorAll("[" + attr + "]").forEach(b => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === cfg[k])));
+    document.querySelectorAll("[data-c]").forEach(b => b.disabled = cfg.f !== "core");
+    R = rodar({ forma: cfg.f, atrasa: cfg.a === "1", queda: cfg.q === "1", corrigida: cfg.c === "1" });
+    const el = $("pedidos"); el.innerHTML = "";
+    R.forEach(l => { const b = document.createElement("button"); b.className = classe(l); b.title = "pedido " + l.p.id; b.setAttribute("aria-label", "pedido " + l.p.id); b.addEventListener("click", () => { sel = l.p.id; mostrar(); }); el.appendChild(b); });
+    const prob = conta(l => l.problema), presos = conta(l => l.preso), errados = conta(l => l.errado), longos = conta(l => l.espera > 60);
+    const desp = conta(l => l.d), maior = Math.max(...R.map(l => l.espera));
+    const motivos = {}; R.filter(l => !l.d).forEach(l => motivos[l.aviso] = (motivos[l.aviso] || 0) + 1);
+    $("resumo").textContent = "despachados: " + fmt(desp) + " de " + fmt(N) + "\ncom problema: " + fmt(prob);
+    $("kv").innerHTML = "<dt>cancelados</dt><dd>" + Object.entries(motivos).map(([m, n]) => n + " " + m).join(" · ") + "</dd>" +
+      "<dt>unidades presas</dt><dd>" + presos + "</dd><dt>painel errado</dt><dd>" + errados + "</dd>" +
+      "<dt>esperaram mais de 60 s</dt><dd>" + longos + " (a maior espera: " + maior + " s)</dd>" +
+      "<dt>viram cobrança e estorno</dt><dd>" + conta(l => l.devolvido) + "</dd>";
+    if (!sel || !R[sel - 1].problema) { const p = R.find(l => l.problema) || R.find(l => l.espera > 60) || R.find(l => !l.d) || R[0]; sel = p.p.id; }
+    mostrar();
+    const v = $("verdict"), porPrazo = conta(l => /não respondeu/.test(l.aviso || ""));
+    if (prob) { v.className = "verdict bad"; v.textContent = "💥 " + fmt(prob) + " pedidos com problema: " + presos + " unidades presas a pedidos cancelados, " + errados + " painéis dizendo outra coisa." + (presos && cfg.f === "core" && cfg.c === "0" ? " A compensação que ninguém ligou: o estoque não ouve EntregaRecusada." : ""); }
+    else if (longos) { v.className = "verdict bad"; v.textContent = "Nada preso nem errado, mas " + fmt(longos) + " clientes esperaram mais de 60 s sem saber de nada, até " + maior + " s. Ninguém coordena, então ninguém percebe o pedido parado."; }
+    else { v.className = "verdict ok"; v.textContent = "✓ Cada pedido terminou despachado, ou cancelado e desfeito, e o painel diz a verdade." + (porPrazo ? " O preço: " + porPrazo + " pedidos cancelados porque o pagamento não respondeu, e " + conta(l => l.devolvido && /não respondeu/.test(l.aviso || "")) + " clientes viram a cobrança e o estorno." : ""); }
+  }
+
+  $("b-sabe").addEventListener("click", () => { modo = "sabe"; mostrar(); });
+  $("b-tudo").addEventListener("click", () => { modo = "tudo"; mostrar(); });
+  $("b-prox").addEventListener("click", () => { const p = R.find(l => l.p.id > sel && (l.problema || l.espera > 60)) || R.find(l => l.problema || l.espera > 60); if (p) { sel = p.p.id; mostrar(); } });
+  for (const [k, attr] of [["f", "data-f"], ["a", "data-a"], ["q", "data-q"], ["c", "data-c"]])
+    document.querySelectorAll("[" + attr + "]").forEach(b => b.addEventListener("click", () => { cfg[k] = b.getAttribute(attr); render(); }));
+  render();
+})();
+</script>
+</html>

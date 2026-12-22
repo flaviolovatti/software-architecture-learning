@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vertical Slice Architecture · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 10px; white-space: pre-line; }
+.mapa { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.mapa th { font: 600 .7rem var(--font-mono); color: var(--muted); padding: 4px 2px; text-align: center; }
+.mapa th.arq { text-align: left; }
+.mapa td { padding: 3px 2px; text-align: center; border-top: 1px solid var(--line); }
+.mapa td.arq { text-align: left; font: .74rem var(--font-mono); overflow-wrap: break-word; }
+.mapa td.arq.mudou { color: var(--bad); font-weight: 700; }
+.mapa .ponto { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--code-bg); border: 1px solid var(--line); vertical-align: middle; }
+.mapa .ponto.on { background: var(--ok-soft); border-color: var(--ok); }
+.mapa .ponto.mudou { background: var(--bad); border-color: var(--bad); }
+.mapa th.afetada { color: var(--bad); }
+.testes { list-style: none; padding: 0; margin: 8px 0 0; font: .8rem var(--font-mono); }
+.testes li { padding: 2px 0; }
+.testes .ok { color: var(--ok); } .testes .bad { color: var(--bad); font-weight: 700; } .testes .novo { color: var(--muted); }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html" aria-current="page">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 21</span>
+  <h1>Vertical Slice Architecture</h1>
+  <p class="lede">Clean Architecture (exemplo 01) separa o código por camada: o que é HTTP, o que é regra, o que é banco. Vertical Slice Architecture separa por funcionalidade: tudo o que o "reservar" precisa mora junto, e o "cancelar" mora em outro lugar. A pergunta que decide entre as duas é quantas funcionalidades uma mudança atinge. Este exemplo pega a API de reservas de sala, com cinco funcionalidades, organiza das duas formas e aplica o mesmo pedido de mudança.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Um pedido de mudança, duas organizações</h2>
+  <p class="hint">À esquerda, os arquivos de cada organização e as funcionalidades que atravessam cada um. Em vermelho, o arquivo que o pedido muda e as funcionalidades que passam por ele. À direita, os testes das cinco funcionalidades, rodados de verdade contra o código depois da mudança. O pedido da réplica existe só aqui no simulador, e a demo em Java faz o do no-show.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Organização</span>
+    <div class="seg"><button data-o="camadas" aria-pressed="true">Em camadas</button><button data-o="fatias" aria-pressed="false">Em fatias</button></div></div>
+  <div><span class="group-label">Pedido de mudança</span>
+    <div class="seg"><button data-m="" aria-pressed="false">Nenhum</button><button data-m="A" aria-pressed="true">A ocupação conta o no-show</button><button data-m="B" aria-pressed="false">A agenda lê de uma réplica</button><button data-m="C" aria-pressed="false">O horário vai até as 22h</button></div></div>
+  <div><span class="group-label">Nas fatias, a regra de horário</span>
+    <div class="seg"><button data-r="dominio" aria-pressed="true">Está no domínio</button><button data-r="copia" aria-pressed="false">Foi copiada em cada fatia</button></div></div>
+</div>
+<p class="hint" id="descricao"></p>
+<div class="board">
+  <div class="card"><h3>Quem atravessa o quê</h3>
+    <p class="state-big" id="m-big"></p>
+    <table class="mapa" id="mapa"></table></div>
+  <div class="card"><h3>Os testes, depois da mudança</h3>
+    <p class="state-big" id="t-big"></p>
+    <ul class="testes" id="testes"></ul></div>
+</div>
+<div class="verdict" id="verdict"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: as cinco funcionalidades no mesmo service</h2>
+  <p>É a organização que quase todo projeto Spring começa tendo: <code>controller</code>, <code>service</code>, <code>repository</code>, <code>dto</code> e <code>mapper</code>, um de cada por entidade. As cinco funcionalidades entram pelo mesmo controller e passam pelo mesmo service. Ali, um método parece a reutilização perfeita: <code>ativas()</code>, "as reservas que contam", usado para checar conflito, montar a agenda e somar a ocupação.</p>
+  <div class="codecol"><span class="file-tag">ANTES · ReservaService.java</span><pre><code>/** As reservas que contam: usado para conflito, agenda e ocupação. */
+protected List&lt;Reserva&gt; ativas(String sala) {
+    <span class="k">return</span> repositorio.daSala(sala).stream().filter(r -&gt; !r.cancelada()).toList();
+}
+
+<span class="k">public</span> ReservaDto reservar(String sala, String pessoa, LocalDateTime inicio, int minutos) {
+    LocalDateTime fim = inicio.plusMinutes(minutos);
+    validar(sala, inicio, fim, 0);
+    Reserva r = <span class="k">new</span> Reserva(repositorio.proximoId(), sala, pessoa, inicio, fim, null);
+    repositorio.salvar(r);
+    <span class="k">return</span> mapper.paraDto(r);
+}
+
+<span class="k">public</span> ReservaDto remarcar(long id, LocalDateTime novoInicio) {
+    Reserva r = repositorio.buscar(id).remarcar(novoInicio);
+    validar(r.sala(), r.inicio(), r.fim(), id);
+    repositorio.salvar(r);
+    <span class="k">return</span> mapper.paraDto(r);
+}
+
+<span class="k">public</span> ReservaDto cancelar(long id, LocalDateTime agora) {
+    Reserva r = repositorio.buscar(id).cancelar(agora);
+    repositorio.salvar(r);
+    <span class="k">return</span> mapper.paraDto(r);
+}
+
+<span class="k">public</span> List&lt;ReservaDto&gt; agendaDoDia(String sala, LocalDate dia) {
+    <span class="k">return</span> mapper.paraDtos(ativas(sala).stream()
+            .filter(r -&gt; r.inicio().toLocalDate().equals(dia))
+            .sorted(Comparator.comparing(Reserva::inicio)).toList());
+}
+
+<span class="k">public</span> double ocupacaoDoMes(String sala, YearMonth mes) {
+    <span class="k">return</span> ativas(sala).stream().filter(r -&gt; YearMonth.from(r.inicio()).equals(mes)).mapToDouble(Reserva::horas).sum();
+}
+
+<span class="k">private</span> <span class="k">void</span> validar(String sala, LocalDateTime inicio, LocalDateTime fim, long ignorar) {
+    String recusa = Reserva.validar(inicio, fim);
+    <span class="k">if</span> (recusa != null) {
+        <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException(recusa);
+    }
+    <span class="k">for</span> (Reserva outra : ativas(sala)) {
+        <span class="k">if</span> (outra.id() != ignorar &amp;&amp; outra.conflitaCom(inicio, fim)) {
+            <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("sala ocupada por " + outra.pessoa());
+        }
+    }
+}</code></pre></div>
+  <p>Chega o pedido do financeiro: a reserva cancelada com menos de 24 horas segurou a sala e ninguém usou, então o relatório de ocupação deve contá-la. A ocupação lê <code>ativas()</code>, então é ali que se muda, numa linha.</p>
+  <div class="codecol"><span class="file-tag">ReservaServiceComNoShow.java · a mudança, feita no service</span><pre><code>@Override
+protected List&lt;Reserva&gt; ativas(String sala) {
+    <span class="k">return</span> repositorio.daSala(sala).stream().filter(r -&gt; !r.cancelada() || r.noShow()).toList();   <span class="c">// + no-show</span>
+}</code></pre></div>
+  <ul>
+    <li><b>A mudança de uma funcionalidade mudou outras duas.</b> O teste novo da ocupação passa, e dois testes que já existiam quebram. A sala com cancelamento em cima da hora continua bloqueada para quem quer reservar, e a reserva cancelada volta a aparecer na agenda.</li>
+    <li><b>O arquivo mudado é atravessado pelas cinco.</b> O revisor que olha o diff vê uma linha num método de nome inocente. Para saber o que ela afeta, precisa saber quem chama <code>ativas()</code>, e ali todo mundo chama.</li>
+    <li><b>Cada funcionalidade atravessa 5 arquivos e 19 métodos</b>, mesmo a agenda, que é uma consulta. Ela passa pelo repositório da entidade, pela entidade, pelo mapper e pelo DTO para virar uma linha de texto.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Camadas na horizontal, fatias na vertical</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 330" role="img" aria-label="À esquerda, a organização em camadas: quatro faixas horizontais, controller, service, repository, e DTO com mapper, cada uma atravessando as cinco funcionalidades. A mudança no service aparece em vermelho e atinge as cinco colunas. À direita, a organização em fatias: cinco colunas, uma por funcionalidade, cada uma com o seu pedido, regra e consulta. A mudança aparece só na coluna da ocupação. Embaixo, nas duas, uma faixa compartilhada com o domínio, a Reserva, e o acesso ao banco.">
+  <text x="10" y="22" class="t-accent">Em camadas</text>
+  <g class="t-small">
+    <text x="62" y="46" text-anchor="middle">reservar</text><text x="128" y="46" text-anchor="middle">remarcar</text><text x="194" y="46" text-anchor="middle">cancelar</text><text x="260" y="46" text-anchor="middle">agenda</text><text x="326" y="46" text-anchor="middle">ocupação</text>
+  </g>
+  <rect x="30" y="58" width="330" height="40" rx="8" class="box-soft"/><text x="195" y="83" text-anchor="middle" class="t-title">controller</text>
+  <rect x="30" y="106" width="330" height="40" rx="8" class="box-bad"/><text x="195" y="131" text-anchor="middle" class="t-title">service: ativas()</text>
+  <rect x="30" y="154" width="330" height="40" rx="8" class="box-soft"/><text x="195" y="179" text-anchor="middle" class="t-title">repository</text>
+  <rect x="30" y="202" width="330" height="40" rx="8" class="box-soft"/><text x="195" y="227" text-anchor="middle" class="t-title">dto · mapper</text>
+  <rect x="30" y="262" width="330" height="40" rx="8" class="box-ok"/><text x="195" y="287" text-anchor="middle" class="t-title">domínio: Reserva</text>
+  <text x="195" y="322" text-anchor="middle" class="t-small">a mudança no service atinge as cinco</text>
+  <text x="420" y="22" class="t-accent">Em fatias</text>
+  <g class="t-small">
+    <text x="452" y="46" text-anchor="middle">reservar</text><text x="518" y="46" text-anchor="middle">remarcar</text><text x="584" y="46" text-anchor="middle">cancelar</text><text x="650" y="46" text-anchor="middle">agenda</text><text x="716" y="46" text-anchor="middle">ocupação</text>
+  </g>
+  <rect x="424" y="58" width="56" height="184" rx="8" class="box-soft"/>
+  <rect x="490" y="58" width="56" height="184" rx="8" class="box-soft"/>
+  <rect x="556" y="58" width="56" height="184" rx="8" class="box-soft"/>
+  <rect x="622" y="58" width="56" height="184" rx="8" class="box-soft"/>
+  <rect x="688" y="58" width="56" height="184" rx="8" class="box-bad"/>
+  <g class="t-small"><text x="452" y="150" text-anchor="middle">pedido</text><text x="452" y="166" text-anchor="middle">regra</text><text x="452" y="182" text-anchor="middle">consulta</text>
+  <text x="716" y="150" text-anchor="middle">conta()</text></g>
+  <rect x="424" y="262" width="320" height="40" rx="8" class="box-ok"/><text x="584" y="287" text-anchor="middle" class="t-title">domínio: Reserva · Reservas</text>
+  <text x="584" y="322" text-anchor="middle" class="t-small">a mudança na fatia atinge a ocupação</text>
+</svg>
+</div><figcaption>O domínio continua compartilhado nas duas: a regra que vale para qualquer funcionalidade, como o horário comercial ou o que é no-show, mora na <code>Reserva</code>. O que muda é o que fica entre a rota e o domínio. Em camadas, isso é compartilhado por tipo de código. Em fatias, cada funcionalidade tem o seu, e pode até escolher como fazer: a agenda monta o texto direto da consulta, sem DTO.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: uma pasta por funcionalidade</h2>
+  <p>Cada fatia tem o pedido, a regra e a consulta dela, num arquivo. O acesso ao banco é fino de propósito, só ler e gravar, para que nenhuma fatia herde a definição de outra. A checagem de conflito de reservar e a de remarcar se parecem, e é de propósito que não são a mesma.</p>
+  <div class="codecol"><span class="file-tag">reservar/Reservar.java</span><pre><code><span class="k">public</span> Resposta executar(String sala, String pessoa, LocalDateTime inicio, int minutos) {
+    LocalDateTime fim = inicio.plusMinutes(minutos);
+    String recusa = Reserva.validar(inicio, fim);                  <span class="c">// a regra de horário é do domínio</span>
+    <span class="k">if</span> (recusa != null) {
+        <span class="k">return</span> Resposta.recusada(recusa);
+    }
+    <span class="k">for</span> (Reserva outra : reservas.daSala(sala)) {
+        <span class="k">if</span> (!outra.cancelada() &amp;&amp; outra.conflitaCom(inicio, fim)) {   <span class="c">// o que bloqueia a sala, para reservar</span>
+            <span class="k">return</span> Resposta.recusada("sala ocupada por " + outra.pessoa());
+        }
+    }
+    Reserva nova = <span class="k">new</span> Reserva(reservas.novoId(), sala, pessoa, inicio, fim, null);
+    reservas.gravar(nova);
+    <span class="k">return</span> Resposta.ok(nova.id());
+}</code></pre></div>
+  <p>O mesmo pedido do no-show vai para a única fatia que o pediu. Os 12 testes passam, e o arquivo mudado é atravessado só pela ocupação.</p>
+  <div class="codecol"><span class="file-tag">ocupacao/OcupacaoComNoShow.java · a mesma mudança, feita na fatia</span><pre><code>@Override
+protected <span class="k">boolean</span> conta(Reserva r) {
+    <span class="k">return</span> !r.cancelada() || r.noShow();                           <span class="c">// + no-show, só neste relatório</span>
+}</code></pre></div>
+  <p>O preço aparece quando a regra deve mudar para todas. Quatro fatias perguntam à reserva se ela foi cancelada, e cada uma decide o que conta. Se "reserva pendente de aprovação não bloqueia a sala" valer para todas, são quatro edições, e esquecer uma é o defeito. A defesa é a mesma da Clean Architecture: o que vale para todas vai para o domínio. No simulador, troque a regra de horário para "copiada em cada fatia" e peça o horário até as 22h.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Um CRUD pequeno não precisa</h3><p>Com três funcionalidades que mudam juntas, as camadas são mais simples e ninguém se perde. As fatias pagam quando as funcionalidades mudam por motivos diferentes e em ritmos diferentes.</p></div><div class="note warn"><h3>Duplicação é aceita, não ignorada</h3><p>Fatias repetem código parecido de propósito. A disciplina é saber quando o parecido virou a mesma regra, e então levá-la para o domínio antes que as cópias divirjam.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Um domínio mal desenhado. Se a <code>Reserva</code> não tem as regras dela, cada fatia reinventa as suas, e o sistema fica com cinco definições de cada coisa. Fatias organizam o código de aplicação, não substituem o modelo.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Pull requests pequenos que tocam service, repository, DTO e mapper; um service com milhares de linhas; um método "reutilizável" com parâmetros booleanos para cada quem o chama.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Clean Architecture (exemplo 01)</td><td>Não é o oposto. A regra de dependência continua: a fatia depende do domínio, e o domínio não conhece a fatia. Muda o corte do código de aplicação: em vez de um caso de uso por classe agrupado por camada, um caso de uso por pasta com tudo o que ele precisa.</td></tr>
+    <tr><td>Monolito modular (exemplo 04)</td><td>Módulos cortam por subdomínio (matrícula, certificados). Fatias cortam por funcionalidade dentro de um módulo. Um módulo pode ser organizado em fatias.</td></tr>
+    <tr><td>Agregados (exemplo 02)</td><td>O agregado é onde a regra compartilhada mora. As fatias de escrita passam por ele, e as de leitura podem ler direto, como a agenda.</td></tr>
+    <tr><td>Fitness functions (exemplo 06)</td><td>"Uma fatia não importa outra" é uma regra que se verifica a cada commit, como as do exemplo 06.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O nome é recente, e a ideia é antiga: agrupar por funcionalidade aparece em CQRS, em "package by feature" e nos frameworks que geram uma pasta por tela.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Jimmy Bogard · MediatR</span><h3>O nome e a forma mais conhecida</h3>
+      <p><b>Problema:</b> em projetos .NET em camadas, cada funcionalidade nova tocava controller, service, repositório e mapeamentos, e as abstrações compartilhadas acumulavam casos especiais.</p>
+      <p><b>Escolha:</b> uma classe de pedido e um handler por funcionalidade, despachados pelo MediatR, com comportamentos transversais (validação, log, transação) num pipeline.</p>
+      <p><b>Por quê:</b> acoplar dentro da fatia e desacoplar entre fatias. Cada funcionalidade escolhe a própria forma de acessar dados.</p>
+      <p><b>Trade-off:</b> um despacho indireto que esconde quem chama quem, e uma tendência de esvaziar o domínio quando cada handler faz tudo.</p></div>
+    <div class="case"><span class="who">Spring · package by feature</span><h3>O mesmo corte, sem framework</h3>
+      <p><b>Problema:</b> pacotes <code>controller</code>, <code>service</code>, <code>repository</code> que crescem juntos e deixam tudo público, porque tudo é usado de outro pacote.</p>
+      <p><b>Escolha:</b> um pacote por funcionalidade, com as classes internas privadas ao pacote. O Spring Modulith formaliza a fronteira e a verifica em teste.</p>
+      <p><b>Por quê:</b> o modificador de acesso do Java vira a fronteira: o que é de uma funcionalidade não aparece para as outras.</p>
+      <p><b>Trade-off:</b> o código transversal precisa de um lugar combinado, ou cada pacote cria o seu.</p></div>
+    <div class="case"><span class="who">CQRS</span><h3>Leitura e escrita com modelos diferentes</h3>
+      <p><b>Problema:</b> telas de consulta que passam pelo modelo de escrita, com joins e conversões que só existem para mostrar.</p>
+      <p><b>Escolha:</b> comandos que passam pelo domínio e consultas que leem direto o que a tela precisa. É o que a agenda deste exemplo faz.</p>
+      <p><b>Por quê:</b> a escrita protege as regras, e a leitura é rápida e simples, sem herdar o formato da escrita.</p>
+      <p><b>Trade-off:</b> duas formas de olhar os mesmos dados. Com um banco de leitura separado, há também a consistência eventual.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Java</td><td class="param">visibilidade de pacote</td><td>sem <code>public</code>, a classe só é vista dentro da fatia</td><td>pacote, se não escrever nada</td><td>a IDE gera <code>public</code> em tudo, e a fronteira some sem ninguém perceber</td></tr>
+      <tr><td>ArchUnit</td><td class="param"><code>slices().matching("..features.(*)..")</code></td><td>verifica que nenhuma fatia depende de outra</td><td>—</td><td>um pacote <code>shared</code> que cresce até virar a camada de service de novo</td></tr>
+      <tr><td>Spring Modulith</td><td class="param"><code>ApplicationModules.of(App.class).verify()</code></td><td>cada subpacote do pacote principal vira um módulo, e só o pacote raiz dele é público</td><td>subpacotes diretos são módulos</td><td>criar a fatia como subpacote de outra e achar que ela está isolada</td></tr>
+      <tr><td>MediatR (.NET)</td><td class="param"><code>IRequestHandler</code>, <code>IPipelineBehavior</code></td><td>um handler por pedido; comportamentos em volta de todos</td><td>—</td><td>pôr regra de negócio no pipeline, onde ela vale para todas sem ninguém ver</td></tr>
+      <tr><td>Spring Data</td><td class="param">repositório por fatia</td><td>cada fatia declara só as consultas que usa</td><td>—</td><td>um <code>ReservaRepository</code> com 40 métodos, um de cada fatia, e de novo um lugar só</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">As fatias num projeto Spring, e a regra que as mantém</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">a árvore de pacotes</span>
+<pre>reservas/
+  Reserva.java              <span class="c">// domínio: as regras de todas</span>
+  Reservas.java             <span class="c">// ler e gravar</span>
+  reservar/
+<span class="hl">    ReservarController.java <span class="c">// a rota, o pedido, a resposta</span></span>
+<span class="hl">    Reservar.java           <span class="c">// package-private</span></span>
+  remarcar/
+    RemarcarController.java
+    Remarcar.java
+  agenda/
+    AgendaController.java
+    AgendaQuery.java        <span class="c">// SQL direto para a tela</span>
+  ocupacao/
+    OcupacaoController.java
+    Ocupacao.java</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">FatiasTest.java · ArchUnit</span>
+<pre><span class="k">@ArchTest</span>
+<span class="k">static final</span> ArchRule fatiasIndependentes =
+<span class="hl">    slices().matching("..reservas.(*)..")</span>
+<span class="hl">            .should().notDependOnEachOther();</span>
+
+<span class="k">@ArchTest</span>
+<span class="k">static final</span> ArchRule dominioNaoConheceFatia =
+    noClasses().that().resideInAPackage("..reservas")
+        .should().dependOnClassesThat()
+        .resideInAPackage("..reservas.*..");</pre>
+      <p class="hint">A primeira regra impede o atalho de reaproveitar a consulta de outra fatia. A segunda é a regra de dependência do exemplo 01: o domínio não conhece quem o usa.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">No dia a dia</h2>
+  <div class="notes">
+    <div class="note"><h3>Um pull request, uma pasta</h3><p>A maioria das mudanças toca uma fatia. Quando um pull request toca três fatias, a pergunta é se ele carrega uma regra que deveria estar no domínio.</p></div>
+    <div class="note"><h3>Duas cópias: observe. Três: extraia</h3><p>Código parecido em duas fatias pode ser coincidência. Na terceira, ou quando as cópias precisam mudar juntas, é uma regra, e vai para o domínio.</p></div>
+    <div class="note"><h3>Testes por funcionalidade</h3><p>Os testes da demo são escritos contra a API, um grupo por funcionalidade. Eles sobrevivem a qualquer reorganização, e foi por isso que puderam comparar as duas.</p></div>
+    <div class="note"><h3>Migrar aos poucos</h3><p>A funcionalidade que mais muda sai do service primeiro, para a sua pasta. As outras continuam nas camadas até o dia em que alguém precisar mexer nelas, como no strangler fig do exemplo 05.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é Vertical Slice Architecture?</summary><p>Organizar o código por funcionalidade, e não por camada técnica. Cada fatia tem o pedido, a regra e o acesso a dados da funcionalidade, e as fatias não dependem umas das outras. O que vale para todas fica no domínio.</p></details>
+    <details><summary>É o contrário de Clean Architecture?</summary><p>Não. A regra de dependência continua valendo: a fatia depende do domínio. Muda o agrupamento do código de aplicação. Em camadas, tudo o que é service fica junto. Em fatias, tudo o que é "reservar" fica junto.</p></details>
+    <details><summary>Qual problema ela resolve?</summary><p>O acoplamento entre funcionalidades por código compartilhado que não precisava ser compartilhado. Na demo, a mudança de uma linha para a ocupação quebrou reservar e agenda, porque as três usavam o mesmo <code>ativas()</code>.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como evitar que as fatias dupliquem regras?</summary><p>Separando regra de domínio de decisão da funcionalidade. Horário comercial e no-show são do domínio e moram na <code>Reserva</code>. "O que conta para este relatório" é da fatia. Na dúvida, a pergunta é se a mudança da regra deveria valer para todas.</p></details>
+    <details><summary>E o código transversal: log, transação, autorização?</summary><p>Fica em volta das fatias, num pipeline ou em filtros, e não dentro de cada uma. O cuidado é não pôr regra de negócio ali, onde ela vale para todas sem aparecer em nenhuma.</p></details>
+    <details><summary>Fatias de leitura podem pular o domínio?</summary><p>Podem, e costuma ser o ganho mais visível. A agenda lê e monta o texto direto. A leitura não muda estado, então não precisa das regras que protegem a escrita.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Uma mudança pequena num service quebrou uma funcionalidade que ninguém tocou. O que você faz?</summary>
+      <p>Procuro o método compartilhado que mudou de significado, e quem mais o chama. A correção imediata é dar à funcionalidade que pediu a sua própria definição. A estrutural é tirar essa funcionalidade do service, para a sua fatia.</p>
+      <p class="fu"><b>Follow-up:</b> "E os testes não pegaram?" Pegaram, se existiam por funcionalidade. Na demo, os dois testes que quebraram eram de outras funcionalidades.</p>
+      <p class="pit"><b>Erro comum:</b> pôr um parâmetro booleano em <code>ativas(sala, contarNoShow)</code>. O método fica com dois significados e segue compartilhado.</p></details>
+    <details><summary>O time quer migrar um monólito em camadas para fatias. Por onde começa?</summary>
+      <p>Pela funcionalidade que mais muda, ou pela que mais quebra as outras. Ela sai do service para a sua pasta com os seus testes, e o resto fica onde está. Uma migração de uma vez só reorganiza pastas e não muda nada do acoplamento.</p>
+      <p class="fu"><b>Follow-up:</b> "E o que sobra no service?" Vai diminuindo. O que ficar e for usado por todas provavelmente é regra de domínio.</p>
+      <p class="pit"><b>Erro comum:</b> mover os arquivos para pastas por funcionalidade e manter todas chamando o mesmo service.</p></details>
+    <details><summary>Quando você não usaria?</summary>
+      <p>Num CRUD em que as funcionalidades mudam juntas, ou num time que ainda não tem um domínio com as regras no lugar. Fatias sem domínio viram cinco cópias de cada regra.</p>
+      <p class="fu"><b>Follow-up:</b> "E num sistema grande?" Fatias dentro de módulos: o módulo corta por subdomínio, e a fatia corta por funcionalidade dentro dele.</p>
+      <p class="pit"><b>Erro comum:</b> uma pasta <code>shared</code> sem regra, que vira a camada de service de volta.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 3 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=21
+./mvnw -q compile exec:java -Dexec.args=vertical-slices</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/slices/FatiasDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=21</code>.</p>
+  <p class="hint">Cenários: os arquivos que cada funcionalidade atravessa, medidos no bytecode; o pedido do no-show nas duas organizações, com os testes; e o preço das fatias, a regra de "o que conta" em quatro lugares. Saída real da demo:</p>
+  <pre class="where">================================
+21 · Vertical Slice Architecture
+================================
+
+── 1. Onde mora cada funcionalidade ────────────────────────────
+  os arquivos que cada funcionalidade atravessa, seguindo o bytecode a partir da entrada dela
+
+             em camadas                  em fatias
+  reservar   5 arquivos, 19 métodos      2 arquivos, 5 métodos: Reservas, reservar/Reservar
+  remarcar   5 arquivos, 19 métodos      2 arquivos, 5 métodos: Reservas, remarcar/Remarcar
+  cancelar   5 arquivos, 19 métodos      2 arquivos, 5 métodos: Reservas, cancelar/Cancelar
+  agenda     5 arquivos, 19 métodos      2 arquivos, 5 métodos: Reservas, agenda/AgendaDoDia
+  ocupação   5 arquivos, 19 métodos      2 arquivos, 6 métodos: Reservas, ocupacao/OcupacaoDoMes
+
+  em camadas, as cinco atravessam os mesmos arquivos: controller/ReservaController, dto/ReservaDto, mapper/ReservaMapper, repository/ReservaRepository, service/ReservaService
+  em fatias, o único arquivo que todas atravessam é Reservas, que só lê e grava; o domínio (Reserva) é o mesmo nas duas organizações
+
+── 2. O pedido de mudança: a ocupação passa a contar o no-show ─
+  uma reserva cancelada com menos de 24 horas segurou a sala e ninguém usou: o relatório de ocupação deve contá-la
+
+  em camadas, a ocupação lê ReservaService.ativas(), então a mudança é ali: uma linha
+    o arquivo mudado é atravessado por: reservar, remarcar, cancelar, agenda, ocupação
+    10 de 12 testes passam
+      ✗ reservar  cancelada em cima da hora, a sala fica livre
+      ✗ agenda    não mostra reserva cancelada
+      ✓ ocupação  no-show conta na ocupação
+
+  em fatias, a ocupação tem a sua própria definição do que conta, então a mudança é ali: uma linha
+    o arquivo mudado é atravessado por: ocupação
+    12 de 12 testes passam
+      ✓ ocupação  no-show conta na ocupação
+
+  antes da mudança, as duas passam nos 11 testes: 11 de 11 e 11 de 11
+  em camadas, "ativas" servia a quatro funcionalidades com um significado só; mudar para uma mudou para todas
+
+── 3. O preço: a regra de "o que conta" em vários lugares ──────
+  as classes que perguntam à Reserva se ela foi cancelada (Reserva e "cancelada" no bytecode):
+    em camadas: mapper/ReservaMapper, service/ReservaService (o mapper só copia o campo para o DTO)
+    em fatias:  agenda/AgendaDoDia, ocupacao/OcupacaoDoMes, remarcar/Remarcar, reservar/Reservar
+
+  se a regra mudar para todas ("reserva pendente de aprovação não bloqueia a sala"), em camadas é um lugar;
+  em fatias, são as quatro que decidem o que conta, e esquecer uma é o defeito. A defesa: o que vale para todas vai
+  para o domínio, como Reserva.validar e Reserva.noShow; a fatia guarda só o que é dela</pre>
+</section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const FUNC = ["reservar", "remarcar", "cancelar", "agenda", "ocupação"];
+  const cfg = { o: "camadas", m: "A", r: "dominio" };
+  const PEDIDOS = {
+    "": "Nenhuma mudança: o código como está.",
+    A: "A ocupação passa a contar o no-show: a reserva cancelada com menos de 24 horas segurou a sala, e o relatório deve contá-la.",
+    B: "A agenda está lenta e passa a ler de uma réplica do banco, que fica alguns segundos atrás. Para a agenda, tudo bem.",
+    C: "O prédio passa a abrir até as 22h: reservas e remarcações podem ir até lá."
+  };
+
+  // o banco, com uma réplica que só se atualiza quando alguém espera por ela
+  function banco() {
+    const linhas = new Map(); let proximo = 1, replica = [];
+    return { novoId: () => proximo++, gravar: r => linhas.set(r.id, r), ler: id => linhas.get(id), todas: () => [...linhas.values()], replica: () => replica.slice(), sincronizar: () => { replica = [...linhas.values()]; } };
+  }
+  const DIA = "2027-01-11";
+  const em = (h, m = 0) => new Date(DIA + "T" + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":00");
+  const mais = (d, min) => new Date(d.getTime() + min * 60000);
+  const hm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  // o domínio, igual nas duas
+  const Reserva = {
+    validar(inicio, fim, fecha) {
+      if (fim <= inicio) return "fim antes do início";
+      if (inicio.getHours() < 8 || fim.getHours() * 60 + fim.getMinutes() > fecha * 60 || fim.toDateString() !== inicio.toDateString()) return "fora do horário comercial";
+      return null;
+    },
+    conflita: (r, i, f) => r.inicio < f && i < r.fim,
+    noShow: r => r.cancelada !== null && (r.inicio - r.cancelada) < 24 * 3600000,
+    horas: r => (r.fim - r.inicio) / 3600000
+  };
+  const recusa = m => ({ id: 0, recusa: m }), ok = id => ({ id, recusa: null });
+
+  function camadas(M) {
+    const b = banco(), fecha = M.C ? 22 : 20;
+    const daSala = s => (M.B ? b.replica() : b.todas()).filter(r => r.sala === s);         // repository
+    const ativas = s => daSala(s).filter(r => r.cancelada === null || (M.A && Reserva.noShow(r)));   // service
+    const validar = (s, i, f, ignorar) => {
+      const v = Reserva.validar(i, f, fecha); if (v) throw v;
+      for (const o of ativas(s)) if (o.id !== ignorar && Reserva.conflita(o, i, f)) throw "sala ocupada por " + o.pessoa;
+    };
+    const responder = fn => { try { return ok(fn()); } catch (e) { if (typeof e === "string") return recusa(e); throw e; } };
+    return {
+      reservar: (s, p, i, min) => responder(() => { const f = mais(i, min); validar(s, i, f, 0); const r = { id: b.novoId(), sala: s, pessoa: p, inicio: i, fim: f, cancelada: null }; b.gravar(r); return r.id; }),
+      remarcar: (id, i) => responder(() => { const o = b.ler(id), r = { ...o, inicio: i, fim: mais(i, (o.fim - o.inicio) / 60000) }; validar(r.sala, r.inicio, r.fim, id); b.gravar(r); return id; }),
+      cancelar: (id, agora) => responder(() => { b.gravar({ ...b.ler(id), cancelada: agora }); return id; }),
+      agenda: s => ativas(s).filter(r => r.inicio.toDateString() === em(9).toDateString()).sort((x, y) => x.inicio - y.inicio).map(r => hm(r.inicio) + "–" + hm(r.fim) + " " + r.pessoa),
+      ocupacao: s => ativas(s).filter(r => r.inicio.getMonth() === 0).reduce((t, r) => t + Reserva.horas(r), 0),
+      aguardarReplica: () => b.sincronizar()
+    };
+  }
+
+  function fatias(M, copia) {
+    const b = banco(), fechaDominio = M.C ? 22 : 20;
+    const daSala = s => b.todas().filter(r => r.sala === s);                              // Reservas
+    // com a regra copiada, quem atendeu o pedido mudou só a fatia de reservar
+    const horario = fatia => copia ? (i, f) => Reserva.validar(i, f, fatia === "reservar" && M.C ? 22 : 20) : (i, f) => Reserva.validar(i, f, fechaDominio);
+    return {
+      reservar(s, p, i, min) {
+        const f = mais(i, min), v = horario("reservar")(i, f); if (v) return recusa(v);
+        for (const o of daSala(s)) if (o.cancelada === null && Reserva.conflita(o, i, f)) return recusa("sala ocupada por " + o.pessoa);
+        const r = { id: b.novoId(), sala: s, pessoa: p, inicio: i, fim: f, cancelada: null }; b.gravar(r); return ok(r.id);
+      },
+      remarcar(id, i) {
+        const o = b.ler(id), r = { ...o, inicio: i, fim: mais(i, (o.fim - o.inicio) / 60000) }, v = horario("remarcar")(r.inicio, r.fim); if (v) return recusa(v);
+        for (const x of daSala(r.sala)) if (x.id !== id && x.cancelada === null && Reserva.conflita(x, r.inicio, r.fim)) return recusa("sala ocupada por " + x.pessoa);
+        b.gravar(r); return ok(id);
+      },
+      cancelar(id, agora) { b.gravar({ ...b.ler(id), cancelada: agora }); return ok(id); },
+      agenda: s => (M.B ? b.replica() : b.todas()).filter(r => r.sala === s && r.cancelada === null && r.inicio.toDateString() === em(9).toDateString())
+        .sort((x, y) => x.inicio - y.inicio).map(r => hm(r.inicio) + "–" + hm(r.fim) + " " + r.pessoa),
+      ocupacao: s => daSala(s).filter(r => r.inicio.getMonth() === 0 && (r.cancelada === null || (M.A && Reserva.noShow(r)))).reduce((t, r) => t + Reserva.horas(r), 0),
+      aguardarReplica: () => b.sincronizar()
+    };
+  }
+
+  const S = "Azul", igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const doisDiasAntes = d => new Date(d.getTime() - 2 * 86400000);
+  function testes(M) {
+    const t = [
+      ["reservar", "reserva uma sala livre", a => a.reservar(S, "Ana", em(9), 60).recusa === null],
+      ["reservar", "recusa um horário ocupado", a => { a.reservar(S, "Ana", em(9), 60); return a.reservar(S, "Bia", em(9, 30), 30).recusa !== null; }],
+      M.C ? ["reservar", "recusa depois das 22h", a => a.reservar(S, "Ana", em(21, 30), 60).recusa !== null, "mudou"]
+          : ["reservar", "recusa fora do horário comercial", a => a.reservar(S, "Ana", em(19, 30), 60).recusa !== null],
+      ["reservar", "cancelada em cima da hora, a sala fica livre", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.cancelar(id, em(8)); return a.reservar(S, "Bia", em(9), 60).recusa === null; }],
+      ["remarcar", "remarca para um horário livre", a => { const id = a.reservar(S, "Ana", em(9), 60).id; const r = a.remarcar(id, em(14)).recusa === null; a.aguardarReplica(); return r && igual(a.agenda(S), ["14:00–15:00 Ana"]); }],
+      ["remarcar", "recusa remarcar para um horário ocupado", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.reservar(S, "Bia", em(11), 60); return a.remarcar(id, em(11)).recusa !== null; }],
+      ["cancelar", "cancelada com antecedência, a sala fica livre", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.cancelar(id, doisDiasAntes(em(9))); return a.reservar(S, "Bia", em(9), 60).recusa === null; }],
+      ["agenda", "mostra o dia em ordem de horário", a => { a.reservar(S, "Bia", em(11), 60); a.reservar(S, "Ana", em(9), 60); a.aguardarReplica(); return igual(a.agenda(S), ["09:00–10:00 Ana", "11:00–12:00 Bia"]); }],
+      ["agenda", "não mostra reserva cancelada", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.reservar(S, "Bia", em(11), 60); a.cancelar(id, em(8)); a.aguardarReplica(); return igual(a.agenda(S), ["11:00–12:00 Bia"]); }],
+      ["ocupação", "soma as horas do mês", a => { a.reservar(S, "Ana", em(9), 60); a.reservar(S, "Bia", em(14), 90); return a.ocupacao(S) === 2.5; }],
+      ["ocupação", "cancelada com antecedência não conta", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.cancelar(id, doisDiasAntes(em(9))); return a.ocupacao(S) === 0; }]
+    ];
+    if (M.A) t.push(["ocupação", "no-show conta na ocupação", a => { const id = a.reservar(S, "Ana", em(9), 60).id; a.cancelar(id, em(8)); a.reservar(S, "Bia", em(14), 30); return a.ocupacao(S) === 1.5; }, "novo"]);
+    if (M.C) t.push(["reservar", "reserva às 21h", a => a.reservar(S, "Ana", em(21), 60).recusa === null, "novo"],
+                    ["remarcar", "remarca para as 21h", a => { const id = a.reservar(S, "Ana", em(9), 60).id; return a.remarcar(id, em(21)).recusa === null; }, "novo"]);
+    return t;
+  }
+
+  // quem atravessa o quê, como a demo mede no bytecode (mais o domínio, que as duas compartilham)
+  const ARQ = {
+    camadas: [["controller/ReservaController", FUNC], ["service/ReservaService", FUNC], ["repository/ReservaRepository", FUNC], ["dto/ReservaDto", FUNC], ["mapper/ReservaMapper", FUNC], ["Reserva (domínio)", FUNC]],
+    fatias: [["reservar/Reservar", ["reservar"]], ["remarcar/Remarcar", ["remarcar"]], ["cancelar/Cancelar", ["cancelar"]], ["agenda/AgendaDoDia", ["agenda"]], ["ocupacao/OcupacaoDoMes", ["ocupação"]], ["Reservas", FUNC], ["Reserva (domínio)", FUNC]]
+  };
+  function mudados() {
+    if (!cfg.m) return [];
+    if (cfg.o === "camadas") return { A: ["service/ReservaService"], B: ["repository/ReservaRepository"], C: ["Reserva (domínio)"] }[cfg.m];
+    if (cfg.m === "C") return cfg.r === "copia" ? ["reservar/Reservar"] : ["Reserva (domínio)"];
+    return { A: ["ocupacao/OcupacaoDoMes"], B: ["agenda/AgendaDoDia"] }[cfg.m];
+  }
+
+  function render() {
+    for (const [k, attr] of [["o", "data-o"], ["m", "data-m"], ["r", "data-r"]])
+      document.querySelectorAll("[" + attr + "]").forEach(b => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === cfg[k])));
+    document.querySelectorAll("[data-r]").forEach(b => b.disabled = cfg.o !== "fatias");
+    const M = { A: cfg.m === "A", B: cfg.m === "B", C: cfg.m === "C" };
+    const nova = () => cfg.o === "camadas" ? camadas(M) : fatias(M, cfg.r === "copia");
+    let onde = "";
+    if (cfg.m === "A") onde = cfg.o === "camadas" ? " Em camadas, a ocupação lê ativas() no service, então a mudança é ali." : " Em fatias, a mudança é na definição do que conta da ocupação.";
+    if (cfg.m === "B") onde = cfg.o === "camadas" ? " Em camadas, a agenda lê pelo repositório, então é ele que passa a ler da réplica." : " Em fatias, só a consulta da agenda passa a ler da réplica.";
+    if (cfg.m === "C") onde = cfg.o === "camadas" ? " Em camadas, o service usa a regra do domínio, então a mudança é na Reserva." : cfg.r === "copia" ? " Em fatias, a regra foi copiada em reservar e em remarcar, e quem atendeu o pedido mudou só reservar." : " Em fatias, as duas fatias usam a regra do domínio, então a mudança é na Reserva.";
+    $("descricao").textContent = PEDIDOS[cfg.m] + onde;
+    const mud = mudados(), afetadas = new Set(ARQ[cfg.o].filter(([a]) => mud.includes(a)).flatMap(([, f]) => f));
+    let html = "<tr><th class='arq'>arquivo</th>" + FUNC.map(f => "<th class='" + (afetadas.has(f) ? "afetada" : "") + "'>" + f + "</th>").join("") + "</tr>";
+    for (const [a, fs] of ARQ[cfg.o]) {
+      const m = mud.includes(a);
+      html += "<tr><td class='arq" + (m ? " mudou" : "") + "'>" + a.replace("/", "/<wbr>") + "</td>" + FUNC.map(f => "<td><span class='ponto" + (fs.includes(f) ? (m ? " mudou" : " on") : "") + "' title='" + (fs.includes(f) ? f + " atravessa " + a : "") + "'></span></td>").join("") + "</tr>";
+    }
+    $("mapa").innerHTML = html;
+    $("m-big").textContent = mud.length ? "arquivo mudado: " + mud.join(", ") + "\natravessado por " + afetadas.size + " de 5 funcionalidades" : "nenhum arquivo mudado";
+    const rs = testes(M).map(([f, n, fn, tag]) => { let p; try { p = fn(nova()); } catch (e) { p = false; } return { f, n, p, tag }; });
+    const falhas = rs.filter(r => !r.p);
+    $("t-big").textContent = (rs.length - falhas.length) + " de " + rs.length + " testes passam";
+    $("testes").innerHTML = rs.map(r => "<li class='" + (r.p ? "ok" : "bad") + "'>" + (r.p ? "✓" : "✗") + " " + r.f.padEnd(9, " ") + " " + r.n + (r.tag ? " <span class='novo'>(" + (r.tag === "novo" ? "novo" : "atualizado") + ")</span>" : "") + "</li>").join("");
+    const v = $("verdict"), alheias = falhas.filter(r => !r.tag);
+    if (!falhas.length) { v.className = "verdict ok"; v.textContent = cfg.m ? "✓ A mudança ficou onde foi pedida: os " + rs.length + " testes passam." + (afetadas.size === 5 && cfg.m === "C" ? " Era uma regra de todas, e ela mora no domínio: uma mudança, cinco funcionalidades, e é o que se queria." : "") : "✓ Sem mudança, as duas organizações passam nos mesmos " + rs.length + " testes."; return; }
+    v.className = "verdict bad";
+    v.textContent = "💥 " + (falhas.length === 1 ? "1 teste quebra: " : falhas.length + " testes quebram: ") + falhas.map(r => r.f + " (" + r.n + ")").join("; ") + "." +
+      (cfg.m === "C" && cfg.o === "fatias" ? " A regra estava copiada, e a cópia de remarcar ficou para trás. O que vale para todas devia estar no domínio." :
+       alheias.length ? " Nenhuma dessas funcionalidades pediu a mudança: elas quebraram porque atravessam o arquivo mudado." : "");
+  }
+
+  for (const [k, attr] of [["o", "data-o"], ["m", "data-m"], ["r", "data-r"]])
+    document.querySelectorAll("[" + attr + "]").forEach(b => b.addEventListener("click", () => { cfg[k] = b.getAttribute(attr); render(); }));
+  render();
+})();
+</script>
+</html>
