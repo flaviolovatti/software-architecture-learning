@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gestão de consentimento (Open Finance) · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.02rem var(--font-mono); margin: 4px 0 8px; white-space: pre-line; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0 0 10px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html" aria-current="page">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 16</span>
+  <h1>Gestão de consentimento (Open Finance)</h1>
+  <p class="lede">No Open Finance, a plataforma só lê saldos e transações de um cliente no banco com o consentimento dele: com permissões escolhidas, prazo de até 12 meses e revogável a qualquer momento, inclusive no app do banco, sem a plataforma saber. Tratar esse consentimento como "conectado: sim" leva a ler o que não foi autorizado, a repetir chamadas que o banco já recusou e a mostrar dados de quem foi embora. A saída é tratá-lo como um agregado: um objeto que guarda as próprias regras e por onde passa toda leitura.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Um cliente, um ano de consentimento</h2>
+  <p class="hint">O cliente autorizou só saldos, por 12 meses. A plataforma atualiza os dados todo dia. Revogue no app do banco e passe um mês; ou passe 11 meses, veja o aviso de renovação, e renove (só o depois avisa).</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">O cliente</span>
+    <div class="seg">
+      <button data-e="banco">Revoga no app do banco</button>
+      <button data-e="plataforma">Revoga no app da plataforma</button>
+      <button data-e="renova" id="btn-renova">Renova (atende o aviso)</button>
+    </div></div>
+  <div><span class="group-label">Tempo</span>
+    <div class="seg">
+      <button data-e="mes">Passar 1 mês</button>
+      <button data-e="seis">Passar 6 meses</button>
+      <button data-e="reset">Recomeçar</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: "conectado" é ter o id guardado</h3>
+    <p class="state-big" id="b-big"></p>
+    <dl class="kv"><dt>no banco</dt><dd id="b-banco"></dd><dt>chamadas</dt><dd id="b-ch"></dd><dt>dados guardados</dt><dd id="b-dados"></dd></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3>Depois: o agregado responde antes de cada leitura</h3>
+    <p class="state-big" id="a-big"></p>
+    <dl class="kv"><dt>no banco</dt><dd id="a-banco"></dd><dt>chamadas</dt><dd id="a-ch"></dd><dt>dados guardados</dt><dd id="a-dados"></dd><dt>agregado</dt><dd id="a-est"></dd></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<div class="verdict" id="verdict" style="margin-top:12px"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: um id guardado, um retry e um cache que não acaba</h2>
+  <p>A conexão com o banco é um id de consentimento guardado por cliente. Todo dia, a plataforma pede saldos e transações, porque "é melhor ter tudo". Uma resposta 403 entra no log como instabilidade do banco e é repetida no dia seguinte. A tela mostra o que estiver no cache. Quando o cliente desconecta pelo app da plataforma, o id é apagado e o resto fica como estava. O que dá errado:</p>
+  <ul>
+    <li><b>Ler o que não foi consentido.</b> O cliente autorizou saldos; a plataforma pede transações todo dia. O banco recusa, mas a tentativa já é uma violação do que foi combinado.</li>
+    <li><b>Não ouvir o banco.</b> O cliente revogou no app do banco. O 403 diz exatamente isso, com o motivo, e vira retry por meses.</li>
+    <li><b>Mostrar o que não existe mais.</b> O saldo do dia anterior à revogação continua na tela como se fosse atual, e continua guardado.</li>
+    <li><b>Desconectar só de um lado.</b> No banco, o consentimento segue autorizado até expirar: quem tiver o token ainda lê.</li>
+    <li><b>Expirar sem aviso.</b> Ninguém lembra o cliente de renovar. No dia 365, a conexão simplesmente para.</li>
+  </ul>
+  <div class="codecol"><span class="file-tag">ANTES · ConexaoIngenua.java</span><pre><code><span class="k">public</span> <span class="k">void</span> atualizar(String cliente) {
+    String id = conexoes.get(cliente);
+    <span class="k">if</span> (id == null) {
+        <span class="k">return</span>;
+    }
+    <span class="k">for</span> (String permissao : List.of("ACCOUNTS_BALANCES_READ", "ACCOUNTS_TRANSACTIONS_READ")) {  <span class="c">// pede tudo</span>
+        OpenFinanceDoBanco.Resposta r = banco.ler(id, permissao);
+        <span class="k">if</span> (r.status() == 200) {
+            cache.computeIfAbsent(cliente, k -&gt; <span class="k">new</span> HashMap&lt;&gt;()).put(permissao, r.corpo());
+        } else {
+            errosTemporarios++;                       <span class="c">// "o banco está instável": tenta amanhã</span>
+        }
+    }
+}
+
+<span class="k">public</span> <span class="k">void</span> desconectar(String cliente) {
+    conexoes.remove(cliente);                         <span class="c">// some do app; no banco, segue autorizado</span>
+}
+
+<span class="k">public</span> Optional&lt;String&gt; exibir(String cliente, String permissao) {
+    <span class="k">return</span> Optional.ofNullable(cache.getOrDefault(cliente, Map.of()).get(permissao));   <span class="c">// o que tiver</span>
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Toda leitura passa pelo agregado</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 320" role="img" aria-label="Os jobs e as telas da plataforma leem pelo acesso aos dados, que pergunta ao agregado consentimento antes de chamar a API do banco e traduz o 403 do banco num encerramento. Os dados ficam guardados por consentimento e são apagados quando ele acaba. A revogação feita na plataforma é imediata e avisa o banco por uma fila de saída.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="10" y="22" class="t-accent">PLATAFORMA</text><text x="620" y="22" class="t-accent">BANCO TRANSMISSOR</text>
+  <rect x="10" y="40" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="85" y="66" text-anchor="middle" class="t-title">Telas e jobs</text><text x="85" y="86" text-anchor="middle" class="t-small">querem o saldo</text>
+  <rect x="245" y="34" width="250" height="74" rx="14" class="box-accent"/>
+  <text x="370" y="60" text-anchor="middle" class="t-title">Acesso aos dados (ACL)</text><text x="370" y="79" text-anchor="middle" class="t-small">pergunta antes de chamar;</text><text x="370" y="94" text-anchor="middle" class="t-small">um 403 com motivo encerra</text>
+  <rect x="620" y="40" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="695" y="66" text-anchor="middle" class="t-title">API do banco</text><text x="695" y="86" text-anchor="middle" class="t-small">200, ou 403 e motivo</text>
+  <path d="M160 71 H243" class="edge" marker-end="url(#ar)"/>
+  <path d="M495 71 H618" class="edge" marker-end="url(#ar)"/><text x="556" y="63" text-anchor="middle" class="t-small">GET</text>
+
+  <rect x="245" y="160" width="250" height="88" rx="14" class="box-ok"/>
+  <text x="370" y="186" text-anchor="middle" class="t-title">Consentimento (agregado)</text>
+  <text x="370" y="205" text-anchor="middle" class="t-small">permissões fixas · 60 min para autorizar</text><text x="370" y="220" text-anchor="middle" class="t-small">até 12 meses · aviso 30 dias antes</text><text x="370" y="235" text-anchor="middle" class="t-small">revogado e expirado são finais</text>
+  <path d="M370 108 V158" class="edge" marker-end="url(#ar)"/><text x="380" y="138" class="t-small">pode ler?</text>
+
+  <rect x="4" y="168" width="186" height="72" rx="12" class="box-soft"/>
+  <text x="97" y="194" text-anchor="middle" class="t-title">Dados do cliente</text><text x="97" y="212" text-anchor="middle" class="t-small">guardados por consentimento,</text><text x="97" y="226" text-anchor="middle" class="t-small">apagados quando ele acaba</text>
+  <path d="M245 204 H192" class="edge-dash" marker-end="url(#ar)"/><text x="218" y="196" text-anchor="middle" class="t-small">acabou</text>
+
+  <rect x="580" y="168" width="190" height="72" rx="12" class="box-soft"/>
+  <text x="675" y="194" text-anchor="middle" class="t-title">Revogações</text><text x="675" y="212" text-anchor="middle" class="t-small">fila de saída: DELETE</text><text x="675" y="226" text-anchor="middle" class="t-small">até o banco responder 204</text>
+  <path d="M495 204 H578" class="edge" marker-end="url(#ar)"/><text x="536" y="196" text-anchor="middle" class="t-small">revogado aqui</text>
+  <path d="M695 168 V104" class="edge" marker-end="url(#ar)"/>
+  <text x="370" y="285" text-anchor="middle" class="t-small">O cliente que revoga no banco só aparece no próximo 403. O que revoga aqui vale na hora, e o banco é avisado depois.</text>
+</svg>
+</div><figcaption>O agregado é o único lugar com as regras. A ACL é o único caminho até o banco, e traduz os motivos do padrão (revogado pelo cliente, data máxima atingida) para os estados do agregado. É o exemplo 02 (agregados) aplicado a uma regra que o cliente e o banco também podem mudar.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: as regras num lugar, e o banco ouvido na primeira vez</h2>
+  <p>O consentimento nasce aguardando autorização e só serve se o cliente autorizar em 60 minutos. As permissões são as do pedido, para sempre: ampliar é pedir outro consentimento. A pergunta "posso ler isto agora?" é dele, e responder já o move para expirado, se a data passou. Encerrar é definitivo e idempotente.</p>
+  <div class="codecol"><span class="file-tag">Consentimento.java</span><pre><code><span class="k">public</span> <span class="k">static</span> Consentimento solicitar(String id, String cliente, Set&lt;Permissao&gt; permissoes, Instant agora, Duration validade) {
+    <span class="k">if</span> (permissoes.isEmpty()) {
+        <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("um consentimento sem permissão não serve para nada");
+    }
+    <span class="k">if</span> (validade.compareTo(VALIDADE_MAXIMA) &gt; 0) {
+        <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("validade máxima de 12 meses");
+    }
+    <span class="k">return</span> <span class="k">new</span> Consentimento(id, cliente, EnumSet.copyOf(permissoes), agora, agora.plus(validade));
+}
+
+<span class="k">public</span> <span class="k">void</span> autorizado(String idNoBanco, Instant agora) {
+    exigir(Estado.AGUARDANDO_AUTORIZACAO);
+    <span class="k">if</span> (agora.isAfter(criadoEm.plus(PRAZO_PARA_AUTORIZAR))) {
+        encerrar(Estado.REJEITADO, "não autorizado em 60 minutos");
+        <span class="k">return</span>;
+    }
+    this.idNoBanco = idNoBanco;
+    this.estado = Estado.AUTORIZADO;
+}
+
+/** A pergunta que vem antes de qualquer leitura. Responder já move o estado, se o prazo venceu. */
+<span class="k">public</span> Decisao podeLer(Permissao permissao, Instant agora) {
+    <span class="k">if</span> (estado == Estado.AUTORIZADO &amp;&amp; !agora.isBefore(expiraEm)) {
+        encerrar(Estado.EXPIRADO, "chegou à data de expiração");
+    }
+    <span class="k">if</span> (estado != Estado.AUTORIZADO) {
+        <span class="k">return</span> <span class="k">new</span> Decisao(false, "consentimento " + estado + (motivo.isEmpty() ? "" : ": " + motivo));
+    }
+    <span class="k">if</span> (!permissoes.contains(permissao)) {
+        <span class="k">return</span> <span class="k">new</span> Decisao(false, "o cliente não consentiu " + permissao);
+    }
+    <span class="k">return</span> Decisao.PERMITIDA;
+}
+
+/** Revogar e expirar são definitivos; repetir não muda nada, e a resposta diz se mudou. */
+<span class="k">public</span> <span class="k">boolean</span> encerrar(Estado novo, String porque) {
+    <span class="k">if</span> (!novo.terminal()) {
+        <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException(novo + " não encerra um consentimento");
+    }
+    <span class="k">if</span> (estado.terminal()) {
+        <span class="k">return</span> false;
+    }
+    estado = novo;
+    motivo = porque;
+    <span class="k">return</span> true;
+}
+
+/** Uma vez por consentimento, 30 dias antes de expirar. */
+<span class="k">public</span> <span class="k">boolean</span> avisarRenovacao(Instant agora) {
+    <span class="k">if</span> (estado != Estado.AUTORIZADO || renovacaoAvisada || agora.isBefore(expiraEm.minus(AVISO_DE_RENOVACAO))) {
+        <span class="k">return</span> false;
+    }
+    renovacaoAvisada = true;
+    <span class="k">return</span> true;
+}</code></pre></div>
+  <p>O acesso aos dados pergunta ao agregado antes de chamar o banco. O que não foi consentido nem sai da plataforma. Quando o banco responde 403 com um motivo que quer dizer "acabou", o agregado é encerrado e os dados daquele consentimento são apagados: não há retry. A revogação feita na plataforma é imediata, e avisar o banco vai para uma fila de saída, como no exemplo 13.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">AcessoAosDados.java</span><pre><code><span class="k">public</span> Leitura ler(Consentimento c, Permissao permissao) {
+    Consentimento.Decisao decisao = c.podeLer(permissao, relogio.agora());
+    <span class="k">if</span> (!decisao.permitida()) {
+        <span class="k">if</span> (c.estado() != Consentimento.Estado.AUTORIZADO) {
+            dados.apagar(c.id());                            <span class="c">// expirou agora, por exemplo</span>
+        }
+        <span class="k">return</span> <span class="k">new</span> Leitura(false, false, decisao.motivo());  <span class="c">// nem chama o banco</span>
+    }
+    OpenFinanceDoBanco.Resposta r = banco.ler(c.idNoBanco(), permissao.codigo());
+    <span class="k">if</span> (r.status() == 200) {
+        dados.guardar(c.id(), permissao, r.corpo());
+        <span class="k">return</span> <span class="k">new</span> Leitura(true, true, r.corpo());
+    }
+    Consentimento.Estado fim = ENCERRAMENTOS.get(r.codigo());
+    <span class="k">if</span> (r.status() == 403 &amp;&amp; fim != null) {                  <span class="c">// o banco diz que acabou: acabou</span>
+        c.encerrar(fim, "o banco respondeu " + r.codigo());
+        dados.apagar(c.id());
+    }
+    <span class="k">return</span> <span class="k">new</span> Leitura(false, true, "HTTP " + r.status() + " " + r.codigo());
+}</code></pre></div><div class="codecol"><span class="file-tag">Revogacoes.java</span><pre><code><span class="k">public</span> <span class="k">void</span> clienteRevogou(Consentimento c) {
+    <span class="k">if</span> (c.encerrar(Consentimento.Estado.REVOGADO, "o cliente revogou na plataforma")) {
+        dados.apagar(c.id());                                <span class="c">// na hora, sem esperar o banco</span>
+        <span class="k">if</span> (c.idNoBanco() != null) {
+            aAvisar.add(c.idNoBanco());                      <span class="c">// na mesma transação, numa fila de saída</span>
+        }
+    }
+}
+
+/** Roda periodicamente: cada aviso é repetido até o banco responder 204. */
+<span class="k">public</span> List&lt;String&gt; avisarOBanco() {
+    List&lt;String&gt; ocorrencias = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (String id : List.copyOf(aAvisar)) {
+        int status = banco.revogarPelaReceptora(id).status();
+        ocorrencias.add("DELETE " + id + " → " + status);
+        <span class="k">if</span> (status == 204) {
+            aAvisar.remove(id);
+        }
+    }
+    <span class="k">return</span> ocorrencias;
+}</code></pre></div></div>
+  <p class="hint">O simulador da trilha ganhou uma API de consentimentos no modelo do Open Finance Brasil, simplificada: estados <code>AWAITING_AUTHORISATION</code>, <code>AUTHORISED</code> e <code>REJECTED</code> com o motivo, permissões com os códigos do padrão, 60 minutos para autorizar e no máximo 12 meses. O cliente pode revogar no próprio banco, e a plataforma só descobre na próxima chamada.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Leitura pontual, sem guardar nada</h3><p>Se a plataforma lê uma vez, na frente do cliente, e não guarda o dado, o agregado ainda decide se pode ler, mas apagar e avisar renovação perdem o sentido.</p></div><div class="note warn"><h3>O padrão manda, e muda</h3><p>Estados, motivos, prazos e permissões vêm do regulador e de versões da especificação. O agregado é a tradução local disso: quando a especificação muda, ele e a ACL mudam juntos.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>A plataforma descobre a revogação feita no banco só quando chama. Entre a revogação e a próxima chamada, o dado guardado ainda está lá. Uma consulta periódica ao estado do consentimento encurta essa janela; zerá-la depende de o banco avisar.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Muitos 403 nos logs de integração, tela mostrando dado de cliente que saiu, ou alguém perguntando "por que estamos pedindo transações se ele só autorizou saldos?".</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>DDD tático: agregados (exemplo 02)</td><td>Lá, a capacidade de um evento é protegida por um agregado que ninguém contorna. Aqui, o mesmo papel para o consentimento, com uma diferença: o estado também muda do lado de fora, no banco.</td></tr>
+    <tr><td>Contextos e ACL (exemplo 03)</td><td>O acesso aos dados é a ACL entre o modelo da plataforma e o do padrão: os motivos em inglês do Open Finance viram estados do agregado.</td></tr>
+    <tr><td>Máquina de estados (exemplo 11)</td><td>Estados terminais e transições que só andam para frente. Um 403 atrasado de um consentimento já revogado não muda nada.</td></tr>
+    <tr><td>Webhooks e fila de entregas (exemplo 13)</td><td>Avisar o banco da revogação é uma entrega para fora, com repetição até a confirmação, sem segurar o efeito local.</td></tr>
+    <tr><td>Retry com backoff (exemplo 08 do system-design-learning)</td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Todo regime de open banking tem as mesmas peças: permissões explícitas, prazo, revogação pelos dois lados e alguma forma de renovação. As diferenças estão em quem lembra o cliente e em como quem lê descobre que acabou.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Open Finance Brasil</span><h3>Consentimento com prazo e motivo</h3>
+      <p><b>Problema:</b> dar ao cliente controle sobre quem lê os seus dados, em quantas instituições quiser.</p>
+      <p><b>Escolha:</b> consentimentos com permissões agrupadas, prazo de até 12 meses e revogação tanto na instituição que transmite quanto na que recebe. Um consentimento encerrado traz o motivo, como revogação pelo cliente ou data máxima atingida.</p>
+      <p><b>Por quê:</b> o motivo permite a quem lê tratar cada fim de um jeito: apagar, avisar, convidar a reconectar.</p>
+      <p><b>Trade-off:</b> quem recebe precisa acompanhar a evolução da especificação, e os detalhes mudam de versão para versão. Confira a versão vigente.</p></div>
+    <div class="case"><span class="who">Open Banking no Reino Unido</span><h3>Reconfirmação periódica com o terceiro</h3>
+      <p><b>Problema:</b> exigir que o cliente se autentique de novo no banco a cada 90 dias derrubava conexões que ele queria manter.</p>
+      <p><b>Escolha:</b> a regra foi revista para que a reconfirmação periódica possa ser feita com quem lê os dados, sem nova autenticação forte no banco.</p>
+      <p><b>Por quê:</b> a renovação fica onde o cliente usa o serviço, que é onde o aviso de renovação do exemplo acontece.</p>
+      <p><b>Trade-off:</b> mais responsabilidade para quem lê: registrar a reconfirmação e parar de ler quando ela não acontece.</p></div>
+    <div class="case"><span class="who">Agregadores de dados financeiros</span><h3>Avisos de que vai expirar e de que foi revogado</h3>
+      <p><b>Problema:</b> milhares de aplicativos conectados a milhares de bancos, cada um com o seu prazo.</p>
+      <p><b>Escolha:</b> o agregador avisa o aplicativo por webhook quando uma conexão está perto de expirar e quando o cliente revogou a permissão, e marca a conexão com um estado de erro que pede ação do cliente.</p>
+      <p><b>Por quê:</b> o aplicativo para de pedir e chama o cliente para reconectar, em vez de descobrir no próximo erro.</p>
+      <p><b>Trade-off:</b> mais uma dependência entre o aplicativo e o banco, que também precisa ser tratada como "pelo menos uma vez".</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se um 403 vira retry e se um dado sobrevive ao consentimento. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>OAuth 2.0 / FAPI</td><td class="param">validade do refresh token</td><td>quanto tempo a plataforma renova o acesso sem o cliente</td><td>ligada ao consentimento</td><td>tratar "renovar o token" como "renovar o consentimento": o token novo não vale além da data do consentimento</td></tr>
+      <tr><td>HTTP</td><td class="param">401 × 403</td><td>401: o token não vale (renove o token); 403: o consentimento não permite</td><td>—</td><td>tratar todo 4xx igual: o 401 merece uma renovação de token, o 403 com motivo de encerramento, nenhuma tentativa</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>retryExceptions</code>, <code>ignoreExceptions</code></td><td>quais erros são repetidos</td><td>—</td><td>repetir a exceção genérica do cliente HTTP, que inclui o 403</td></tr>
+      <tr><td>Redis</td><td class="param">chave e <code>EXPIRE</code> do cache</td><td>quanto tempo o dado fica</td><td>sem expiração</td><td>chave por cliente, não por consentimento: não dá para apagar só o que aquele consentimento permitiu</td></tr>
+      <tr><td>SQL</td><td class="param">dados com chave do consentimento</td><td>apagar na mesma transação que encerra</td><td>—</td><td>apagar "num job de limpeza semanal": uma semana mostrando e guardando dado sem base</td></tr>
+      <tr><td>Agendador</td><td class="param">aviso de renovação</td><td>avisa o cliente antes de <code>expira_em</code></td><td>—</td><td>avisar todo dia a partir da data, ou nunca: o aviso é uma vez, guardado no agregado</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">O 403 no cliente HTTP e o fim na mesma transação</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">SaldosClient.java · Spring RestClient</span>
+<pre><span class="k">Saldo</span> saldo(Consentimento c, String conta) {
+    <span class="k">if</span> (!c.podeLer(SALDOS, Instant.now()).permitida()) {
+        <span class="k">throw new</span> AcessoNegado(c.id());               <span class="c">// nem chama</span>
+    }
+    <span class="k">return</span> restClient.get()
+            .uri("/accounts/v2/accounts/{id}/balances", conta)
+            .header("Authorization", "Bearer " + tokens.de(c))
+            .retrieve()
+<span class="hl">            .onStatus(s -&gt; s.value() == 403, (req, res) -&gt; {</span>
+<span class="hl">                <span class="k">throw new</span> ConsentimentoEncerrado(c.id(), codigo(res));</span>
+<span class="hl">            })</span>
+            .body(Saldo.<span class="k">class</span>);
+}
+<span class="c">// ConsentimentoEncerrado está em ignoreExceptions do retry</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">consentimento.sql · encerrar e apagar juntos</span>
+<pre><span class="k">CREATE TABLE</span> consentimento (
+  id          VARCHAR(60) <span class="k">PRIMARY KEY</span>,
+  cliente     VARCHAR(20) <span class="k">NOT NULL</span>,
+  permissoes  TEXT        <span class="k">NOT NULL</span>,
+  expira_em   <span class="k">TIMESTAMP</span>   <span class="k">NOT NULL</span>,
+  estado      VARCHAR(25) <span class="k">NOT NULL</span>,
+  motivo      TEXT
+);
+
+<span class="k">CREATE TABLE</span> dado_do_cliente (
+<span class="hl">  consentimento_id VARCHAR(60) <span class="k">NOT NULL REFERENCES</span> consentimento,</span>
+  permissao        VARCHAR(40) <span class="k">NOT NULL</span>,
+  conteudo         JSONB       <span class="k">NOT NULL</span>
+);
+
+<span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> consentimento <span class="k">SET</span> estado = 'REVOGADO', motivo = :motivo
+ <span class="k">WHERE</span> id = :id <span class="k">AND</span> estado = 'AUTORIZADO';
+<span class="k">DELETE FROM</span> dado_do_cliente <span class="k">WHERE</span> consentimento_id = :id;
+<span class="k">INSERT INTO</span> aviso_ao_banco (consentimento_id) <span class="k">VALUES</span> (:id);  <span class="c">-- fila de saída</span>
+<span class="k">COMMIT</span>;</pre>
+      <p class="hint">A linha do consentimento fica, com o estado e o motivo: é a trilha de auditoria. O que sai é o dado que ele permitia guardar.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>403 por motivo, por banco</h3><p>Uma métrica por motivo de encerramento. Revogações pelo cliente são o normal; um pico de motivos técnicos num banco só é incidente dele, e merece contato.</p></div>
+    <div class="note"><h3>Taxa de renovação</h3><p>Avisos enviados e renovações feitas. É o número que diz quantos clientes a plataforma vai perder no mês que vem.</p></div>
+    <div class="note"><h3>Consultar o estado, de vez em quando</h3><p>Um job que pergunta ao banco o estado dos consentimentos ativos encurta a janela entre a revogação no banco e a descoberta, sem depender de uma leitura de dado.</p></div>
+    <div class="note"><h3>Auditoria de cada leitura</h3><p>Quem leu, o quê, com qual consentimento. Numa reclamação, é o que mostra que só foi lido o que o cliente autorizou, e até quando.</p></div>
+    <div class="note"><h3>Fila de revogações sem pendência velha</h3><p>Alarme se um aviso ao banco fica pendente por horas. O efeito local já aconteceu, mas o banco ainda considera o consentimento válido.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é um consentimento no Open Finance?</summary><p>A autorização do cliente para uma instituição ler dados dele em outra, com permissões, prazo e finalidade. Sem ele válido, a leitura não pode acontecer, mesmo que a plataforma ainda tenha o token.</p></details>
+    <details><summary>Por que não repetir uma chamada que voltou 403?</summary><p>Porque 403 não é instabilidade: é o banco dizendo que aquele acesso não é permitido. Com motivo de encerramento, é definitivo. Repetir só gera ruído e conta como tentativa de acesso sem base.</p></details>
+    <details><summary>O que fazer com os dados quando o consentimento acaba?</summary><p>Parar de exibir e apagar o que só podia ser guardado por causa dele, na mesma transação que registra o fim. O registro do consentimento, com estado e motivo, fica como auditoria.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Por que modelar o consentimento como agregado?</summary><p>Porque as regras (permissões, prazos, estados finais) precisam valer em toda leitura, e só ficam garantidas se houver um lugar único que as aplique e um caminho único até o banco que passe por ele.</p></details>
+    <details><summary>O cliente revoga no banco. Como a plataforma fica sabendo?</summary><p>Pela próxima resposta do banco, que volta 403 com o motivo, ou por uma consulta periódica ao estado do consentimento. A plataforma traduz o motivo para o estado do agregado e apaga os dados.</p></details>
+    <details><summary>O cliente revoga na plataforma, e o banco está fora do ar. E agora?</summary><p>O efeito local é imediato: o agregado fica revogado e os dados são apagados. O aviso ao banco vai para uma fila de saída e é repetido até o banco confirmar. Enquanto isso, a plataforma já não lê nada.</p></details>
+    <details><summary>Como ampliar as permissões de um consentimento?</summary><p>Não se amplia: pede-se um consentimento novo, com as permissões novas, e o cliente autoriza de novo. Mudar as permissões de um consentimento já autorizado seria ler algo que o cliente não aprovou.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Os logs de integração têm milhares de 403 por dia. O que investigar?</summary>
+      <p>Primeiro, por motivo: revogados e expirados tratados como transitórios, e permissões pedidas sem consentimento. Os dois somem com a pergunta ao agregado antes da chamada e com o fim do retry para 403.</p>
+      <p class="fu"><b>Follow-up:</b> "E se sobrar 403 de consentimento válido?" Aí é desencontro de estado com o banco, ou erro do banco: vale abrir caso com ele, com os ids.</p>
+      <p class="pit"><b>Erro comum:</b> silenciar o log de 403 porque "é normal".</p></details>
+    <details><summary>Um cliente reclama que o app mostra um saldo antigo. O que aconteceu?</summary>
+      <p>Provavelmente o consentimento acabou no banco e a plataforma seguiu exibindo o cache. O dado precisa estar ligado ao consentimento e sumir quando ele acaba, com a tela dizendo "conecte de novo".</p>
+      <p class="fu"><b>Follow-up:</b> "E mostrar com a data, 'saldo de 12/03'?" Ajuda se o consentimento ainda vale e o banco está fora. Se o consentimento acabou, o dado não devia estar lá.</p>
+      <p class="pit"><b>Erro comum:</b> esconder o problema com um "atualizado há pouco".</p></details>
+    <details><summary>Como você reduz a perda de clientes no vencimento dos 12 meses?</summary>
+      <p>Avisando antes, uma vez, com tempo para o cliente renovar, e tornando a renovação curta. Renovar é um consentimento novo, então a jornada de autorização precisa ser boa.</p>
+      <p class="fu"><b>Follow-up:</b> "Dá para renovar sem o cliente?" Não. O prazo existe para o cliente reconfirmar; renovar sozinho seria contornar a regra.</p>
+      <p class="pit"><b>Erro comum:</b> usar o refresh token para "esticar" o acesso além do prazo.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=16
+./mvnw -q compile exec:java -Dexec.args=consent</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/consent/ConsentimentoDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=16</code>.</p>
+  <p class="hint">Cenários: as regras do agregado, a revogação no banco no antes e no depois, a revogação na plataforma com o banco fora do ar, a expiração com e sem renovação, e um ano de 120 clientes com revogações e renovações sorteadas pela semente. Saída real da demo:</p>
+  <pre class="where">==============================================
+1. O agregado: quem pode ler o quê, até quando
+==============================================
+  pedir 400 dias de validade                → recusado: validade máxima de 12 meses
+  o cliente autoriza 61 minutos depois       → banco: REJECTED (CONSENT_EXPIRED) · plataforma: REJEITADO (não autorizado em 60 minutos)
+  autorizado em 3 minutos, só saldos         → plataforma: AUTORIZADO
+  ler saldos                                 → lido: saldo de cli-1: R$ 5.064,25
+  ler transações                             → negado sem chamar o banco: o cliente não consentiu TRANSACOES
+  335 dias depois: avisar a renovação?       → sim, uma vez
+  e no dia seguinte?                         → não, já avisou
+  365 dias depois, ler saldos                → negado sem chamar o banco: consentimento EXPIRADO: chegou à data de expiração
+  chamadas ao banco no cenário: 1 (a de transações e a do dia 365 nem saíram da plataforma)
+
+===========================================================================
+2. Antes: o cliente revoga no app do banco, e a plataforma não fica sabendo
+===========================================================================
+  40 dias de atualização diária; o cliente só consentiu saldos e revogou no banco no dia 10
+  chamadas ao banco: 80, recusadas: 70 (10 por transações, que nunca foram consentidas)
+  "erros temporários" no log: 70; o banco diz: REJECTED (CUSTOMER_MANUALLY_REVOKED)
+  o app ainda mostra: saldo de cli-1: R$ 5.064,25 (do dia 9)
+  30 dias de 403 tratados como instabilidade, e um saldo de um mês atrás exibido como atual.
+
+===============================================================================
+3. Depois: o primeiro 403 com o motivo encerra o consentimento e apaga os dados
+===============================================================================
+  dia  9: lido: saldo de cli-1: R$ 5.064,25
+  dia 10: recusado pelo banco: HTTP 403 CUSTOMER_MANUALLY_REVOKED
+  dia 11: negado sem chamar o banco: consentimento REVOGADO: o banco respondeu CUSTOMER_MANUALLY_REVOKED
+  chamadas ao banco: 11, recusadas: 1 · consentimento: REVOGADO (o banco respondeu CUSTOMER_MANUALLY_REVOKED)
+  o app mostra: nada; o cliente é convidado a conectar de novo
+  Uma chamada recusada, não trinta. E a plataforma só pede o que o cliente consentiu.
+
+========================================
+4. O cliente revoga no app da plataforma
+========================================
+  antes:  desconecta → no banco: AUTHORISED · dados guardados: sim
+  depois: revoga → plataforma: REVOGADO, dados guardados: não · no banco: AUTHORISED · avisos pendentes: 1
+          5 min: DELETE urn:aurora:C2 → 503 · no banco: AUTHORISED
+          10 min: DELETE urn:aurora:C2 → 503 · no banco: AUTHORISED
+          15 min: DELETE urn:aurora:C2 → 204 · no banco: REJECTED (CUSTOMER_MANUALLY_REVOKED)
+          ler saldos enquanto o banco não confirmava → negado sem chamar o banco: consentimento REVOGADO: o cliente revogou na plataforma
+  Antes, o consentimento seguiu válido no banco por mais 11 meses. Depois, o efeito local é imediato e o banco é avisado até confirmar.
+
+=============================================================
+5. Expiração: avisar antes, e renovar é um consentimento novo
+=============================================================
+  dia 335: aviso aos dois clientes; cli-1 renova (novo consentimento, até o dia 700), cli-2 não
+  dia 365: depois, cli-1 → lido: saldo de cli-1: R$ 5.064,25
+  dia 365: depois, cli-2 → negado sem chamar o banco: consentimento EXPIRADO: chegou à data de expiração
+  dia 375: antes, cli-1 ainda "conectado"; o log de "erros temporários", que tinha 1 por dia (as transações nunca consentidas), passou a 2 por dia; o app mostra saldo de cli-1: R$ 5.064,25
+  Antes, ninguém avisa, a conexão para no dia 365 e o app segue mostrando o último saldo. Depois, quem renovou nem percebe; quem não renovou perde o acesso sem a plataforma chamar o banco.
+
+================================================================================
+6. Um ano de 120 clientes, com revogações e renovações sorteadas pela semente 16
+================================================================================
+  420 dias; 12 clientes desconectaram pela plataforma; 75 avisos de renovação, 54 renovados (só o depois avisa)
+
+                                                                  antes     depois
+  chamadas à API do banco                                         85212      50083
+  chamadas recusadas (403)                                        38207         25
+    pedindo um dado que o cliente não consentiu                   21251          0
+  dias-cliente exibindo saldo sem consentimento válido             9018          0
+  clientes com dados guardados sem consentimento, no fim            111          0
+  dias-cliente desconectado com consentimento ativo no banco       1752          0
+  clientes conectados no fim                                          0         54</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const VALIDADE = 365, AVISO = 30, SALDO = "saldo de cli-1: R$ 5.064,25";
+  let st;
+
+  // O banco: um consentimento por versão, os dois com só saldos, por 12 meses.
+  const novoNoBanco = dia => ({ status: "AUTHORISED", motivo: "", expira: dia + VALIDADE });
+  function bancoStatus(c, dia) {
+    if (c.status === "AUTHORISED" && dia >= c.expira) { c.status = "REJECTED"; c.motivo = "CONSENT_MAX_DATE_REACHED"; }
+    return c.status === "REJECTED" ? "REJECTED (" + c.motivo + ")" : c.status;
+  }
+  function ler(c, dia, permissao, conta) {
+    conta.ch++; bancoStatus(c, dia);
+    if (c.status !== "AUTHORISED") { conta.rec++; return { status: 403, codigo: c.motivo }; }
+    if (permissao !== "SALDOS") { conta.rec++; return { status: 403, codigo: "PERMISSION_NOT_GRANTED" }; }
+    return { status: 200 };
+  }
+
+  function reset() {
+    st = { dia: 0,
+      A: { banco: novoNoBanco(0), conectado: true, cache: null, erros: 0, transacoes: 0, conta: { ch: 0, rec: 0 }, log: ["dia 0: o cliente autoriza saldos por 12 meses"] },
+      D: { banco: novoNoBanco(0), estado: "AUTORIZADO", motivo: "", expira: VALIDADE, avisado: false, dados: null, aDeletar: false,
+           conta: { ch: 0, rec: 0 }, log: ["dia 0: o cliente autoriza saldos por 12 meses"] } };
+  }
+
+  function diaDeTrabalho() {
+    const A = st.A, D = st.D, dia = st.dia;
+    // antes: pede tudo, 403 é "instabilidade", cache fica
+    if (A.conectado) for (const p of ["SALDOS", "TRANSACOES"]) {
+      if (p === "TRANSACOES") A.transacoes++;
+      const r = ler(A.banco, dia, p, A.conta);
+      if (r.status === 200) A.cache = { dia }; else A.erros++;
+    }
+    // depois: fila de saída, aviso de renovação, a pergunta ao agregado, e o 403 que encerra
+    if (D.aDeletar) { D.conta.ch++; D.banco.status = "REJECTED"; D.banco.motivo = "CUSTOMER_MANUALLY_REVOKED"; D.aDeletar = false; D.log.push("dia " + dia + ": DELETE no banco → 204"); }
+    if (D.estado === "AUTORIZADO" && dia >= D.expira) { D.estado = "EXPIRADO"; D.motivo = "chegou à data de expiração"; D.dados = null; D.log.push("dia " + dia + ": expirado, sem chamar o banco; dados apagados"); }
+    if (D.estado === "AUTORIZADO" && !D.avisado && dia >= D.expira - AVISO) { D.avisado = true; D.log.push("dia " + dia + ": aviso ao cliente: o consentimento vence em 30 dias"); }
+    if (D.estado === "AUTORIZADO") {
+      const r = ler(D.banco, dia, "SALDOS", D.conta);
+      if (r.status === 200) D.dados = { dia };
+      else if (["CUSTOMER_MANUALLY_REVOKED", "CONSENT_MAX_DATE_REACHED"].includes(r.codigo)) {
+        D.estado = r.codigo === "CUSTOMER_MANUALLY_REVOKED" ? "REVOGADO" : "EXPIRADO"; D.motivo = "o banco respondeu " + r.codigo; D.dados = null;
+        D.log.push("dia " + dia + ": 403 " + r.codigo + " → " + D.estado + ", dados apagados, cliente convidado a reconectar");
+      }
+    }
+  }
+
+  function passar(dias) {
+    const errosA = st.A.erros;
+    for (let i = 0; i < dias; i++) { diaDeTrabalho(); st.dia++; }
+    const novos = st.A.erros - errosA;
+    st.A.log.push("dias " + (st.dia - dias) + "–" + (st.dia - 1) + ": " + (novos ? novos + " \"erros temporários\" no log" : "tudo certo") );
+  }
+
+  function acao(e) {
+    const A = st.A, D = st.D;
+    if (e === "reset") { reset(); return; }
+    if (e === "mes") { passar(30); return; }
+    if (e === "seis") { passar(180); return; }
+    if (e === "banco") {
+      for (const c of [A.banco, D.banco]) { bancoStatus(c, st.dia); if (c.status === "AUTHORISED") { c.status = "REJECTED"; c.motivo = "CUSTOMER_MANUALLY_REVOKED"; } }
+      const t = "dia " + st.dia + ": o cliente revoga no app do banco (a plataforma não é avisada)";
+      A.log.push(t); D.log.push(t);
+    }
+    if (e === "plataforma") {
+      A.conectado = false; A.log.push("dia " + st.dia + ": o cliente desconecta: o id é apagado, o resto fica");
+      if (D.estado === "AUTORIZADO") { D.estado = "REVOGADO"; D.motivo = "o cliente revogou na plataforma"; D.dados = null; D.aDeletar = true;
+        D.log.push("dia " + st.dia + ": revogado na hora, dados apagados, DELETE na fila de saída"); }
+    }
+    if (e === "renova") {
+      if (!D.avisado || D.estado !== "AUTORIZADO") return;
+      D.banco = novoNoBanco(st.dia); D.expira = st.dia + VALIDADE; D.avisado = false;
+      D.log.push("dia " + st.dia + ": o cliente renova: consentimento novo, até o dia " + D.expira);
+    }
+  }
+
+  function render() {
+    const A = st.A, D = st.D, dia = st.dia;
+    const bA = bancoStatus(A.banco, dia), bD = bancoStatus(D.banco, dia);
+    $("btn-renova").disabled = !(D.avisado && D.estado === "AUTORIZADO");
+    $("b-big").textContent = "dia " + dia + "\napp: " + (!A.conectado ? "desconectado" + (A.cache ? "; o saldo do dia " + A.cache.dia + " segue guardado" : "") : A.cache ? SALDO + " (do dia " + A.cache.dia + ")" : "sem dados");
+    $("a-big").textContent = "dia " + dia + "\napp: " + (D.dados ? SALDO + " (do dia " + D.dados.dia + ")" : "conecte o banco de novo");
+    $("b-banco").textContent = bA; $("a-banco").textContent = bD;
+    $("b-ch").textContent = A.conta.ch + " (" + A.conta.rec + " recusadas, " + A.erros + " \"erros temporários\")";
+    $("a-ch").textContent = D.conta.ch + " (" + D.conta.rec + (D.conta.rec === 1 ? " recusada)" : " recusadas)");
+    $("b-dados").textContent = A.cache ? "sim" : "não"; $("a-dados").textContent = D.dados ? "sim" : "não";
+    $("a-est").textContent = D.estado + (D.motivo ? " (" + D.motivo + ")" : "") + (D.estado === "AUTORIZADO" ? ", vence no dia " + D.expira : "");
+    $("b-log").textContent = A.log.slice(-12).join("\n"); $("a-log").textContent = D.log.slice(-12).join("\n");
+    const problemas = [];
+    if (A.cache && A.banco.status !== "AUTHORISED") problemas.push("mostra e guarda um saldo sem consentimento válido no banco");
+    if (!A.conectado && A.banco.status === "AUTHORISED") problemas.push("o cliente desconectou e o consentimento segue autorizado no banco");
+    if (!A.conectado && A.cache) problemas.push("segue guardando o saldo de quem desconectou");
+    if (A.conta.rec) problemas.push(A.conta.rec + " chamadas recusadas pelo banco; " + A.transacoes + " pedidos de transações, que o cliente não consentiu");
+    const v = $("verdict");
+    if (dia === 0) { v.className = "verdict"; v.textContent = "Passe um mês, ou revogue antes."; return; }
+    if (problemas.length) {
+      v.className = "verdict bad";
+      v.textContent = "💥 Antes: " + problemas.join("; ") + ". Depois: " + D.conta.rec + (D.conta.rec === 1 ? " chamada recusada" : " chamadas recusadas") + ", " +
+        (D.dados ? "dados só com consentimento válido." : "nada guardado sem consentimento.");
+    } else { v.className = "verdict ok"; v.textContent = "✓ As duas versões estão de acordo com o banco."; }
+  }
+
+  document.querySelectorAll("[data-e]").forEach(b => b.addEventListener("click", () => { acao(b.dataset.e); render(); }));
+  reset(); render();
+})();
+
+</script>
+</html>

@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reconciliação, liquidação D+1 e livro pendente × efetivado · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.05rem var(--font-mono); margin: 4px 0 8px; white-space: pre-line; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0 0 10px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html" aria-current="page">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 15</span>
+  <h1>Reconciliação, liquidação D+1 e livro pendente × efetivado</h1>
+  <p class="lede">Webhook, arquivo e consulta contam o que o banco disse. O extrato de liquidação conta o que de fato saiu da conta da plataforma, e é contra ele que se prova que o livro está certo. A conciliação precisa de duas coisas que a comparação de totais não tem: um livro em que a transferência é pendente até o banco confirmar, e a janela do contrato, para separar o que está a caminho (uma TED depois do corte liquida no dia útil seguinte) do que é erro.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Uma semana de transferências de um cliente, conciliada todo dia</h2>
+  <p class="hint">O cliente começa com R$ 5.000,00. Mande transferências e feche o dia: o extrato do Boreal fica pronto e as duas versões conciliam. Tente a TED depois do corte, a resposta perdida (a plataforma repete, o banco executa duas vezes) e o pedido perdido, no mesmo dia.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Mandar ao Boreal, hoje</span>
+    <div class="seg">
+      <button data-e="pix">Pix de R$ 300</button>
+      <button data-e="ted">TED de R$ 1.200 depois das 16:30</button>
+      <button data-e="resposta">Pix de R$ 300, a resposta se perde</button>
+      <button data-e="pedido">Pix de R$ 300, o pedido se perde</button>
+      <button data-e="devolvida">TED de R$ 800 que o destino devolve</button>
+    </div></div>
+  <div><span class="group-label">Dia</span>
+    <div class="seg">
+      <button data-e="fechar">Fechar o dia e conciliar</button>
+      <button data-e="reset">Recomeçar</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: saldo final no envio, conciliação pelo total</h3>
+    <p class="state-big" id="b-big"></p>
+    <dl class="kv"><dt>pelo extrato</dt><dd id="b-ver"></dd></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3>Depois: pendente até o extrato, item a item com a janela</h3>
+    <p class="state-big" id="a-big"></p>
+    <dl class="kv"><dt>pelo extrato</dt><dd id="a-ver"></dd><dt>quebras abertas</dt><dd id="a-q"></dd></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<div class="verdict" id="verdict" style="margin-top:12px"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: um saldo só, e um total por dia</h2>
+  <p>O livro debita o cliente no envio e trata o saldo como final. A conciliação soma o que a plataforma mandou no dia e compara com o que o banco debitou no dia. As duas decisões parecem simples, e cada uma esconde uma classe de erro:</p>
+  <ul>
+    <li><b>Prazo.</b> Uma TED depois das 16:30 liquida no dia útil seguinte. O total de hoje fica menor e o de amanhã maior, e o alarme toca nos dois dias. Depois de uma semana assim, ninguém olha mais.</li>
+    <li><b>Erros que se anulam.</b> O banco executou uma transferência duas vezes e não executou outra do mesmo valor. O total bate. Um cliente foi debitado por nada, e a plataforma pagou uma transferência em dobro.</li>
+    <li><b>O que não é débito.</b> Tarifa e devolução "são outra coisa" e ficam fora da soma. A devolução volta para a conta da plataforma no banco e não chega ao cliente.</li>
+    <li><b>Sem endereço.</b> Mesmo quando o total não bate, a diferença não diz qual transferência, de qual cliente.</li>
+  </ul>
+  <div class="split"><div class="codecol"><span class="file-tag">ANTES · LivroSimples.java</span><pre><code><span class="k">public</span> <span class="k">void</span> registrarEnvio(String referencia, String cliente, long centavos, LocalDate dia) {
+    saldos.merge(cliente, -centavos, Long::sum);           <span class="c">// enviou, saiu: não há "a caminho"</span>
+    enviadoNoDia.merge(dia, centavos, Long::sum);          <span class="c">// o total do dia, para a conciliação</span>
+}</code></pre></div><div class="codecol"><span class="file-tag">ANTES · ConciliacaoPorTotal.java</span><pre><code><span class="k">public</span> String conferir(LocalDate dia, List&lt;LinhaDoExtrato&gt; extrato) {
+    long debitadoPeloBanco = extrato.stream()
+            .filter(l -&gt; l.tipo() == LinhaDoExtrato.Tipo.DEBITO)   <span class="c">// tarifa e devolução "são outra coisa"</span>
+            .mapToLong(LinhaDoExtrato::centavos).sum();
+    long diferenca = debitadoPeloBanco - livro.enviadoNoDia(dia);
+    <span class="k">return</span> diferenca == 0 ? "conciliado" : "diferença de " + Console.brl(diferenca);
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Duas fontes, uma referência, e o prazo do contrato</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 345" role="img" aria-label="A plataforma envia ao Boreal e registra a transferência como pendente no livro. O banco executa e a liquidação aparece no extrato do dia, em D mais zero ou D mais um. O conciliador cruza o livro e o extrato pela referência, com a janela do contrato, e cada item termina efetivado, em trânsito, estornado ou como quebra.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="10" y="22" class="t-accent">O QUE A PLATAFORMA REGISTROU E O QUE O BANCO MOVEU</text>
+  <rect x="10" y="40" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="85" y="66" text-anchor="middle" class="t-title">Plataforma envia</text><text x="85" y="86" text-anchor="middle" class="t-small">referência T-001</text>
+  <rect x="320" y="40" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="395" y="66" text-anchor="middle" class="t-title">Boreal executa</text><text x="395" y="86" text-anchor="middle" class="t-small">uma vez, duas, ou não</text>
+  <rect x="620" y="40" width="150" height="62" rx="12" class="box-soft"/>
+  <text x="695" y="66" text-anchor="middle" class="t-title">Extrato do dia</text><text x="695" y="86" text-anchor="middle" class="t-small">débito, tarifa, devolução</text>
+  <path d="M160 71 H318" class="edge" marker-end="url(#ar)"/><text x="239" y="63" text-anchor="middle" class="t-small">pedido</text>
+  <path d="M470 71 H618" class="edge" marker-end="url(#ar)"/><text x="544" y="63" text-anchor="middle" class="t-small">liquida em D+0 ou D+1</text>
+
+  <rect x="10" y="140" width="150" height="70" rx="12" class="box-accent"/>
+  <text x="85" y="166" text-anchor="middle" class="t-title">Livro: pendente</text><text x="85" y="184" text-anchor="middle" class="t-small">reserva o disponível,</text><text x="85" y="198" text-anchor="middle" class="t-small">não mexe no efetivado</text>
+  <rect x="290" y="140" width="250" height="70" rx="14" class="box-accent"/>
+  <text x="415" y="166" text-anchor="middle" class="t-title">Conciliador</text><text x="415" y="184" text-anchor="middle" class="t-small">pela referência, item a item,</text><text x="415" y="198" text-anchor="middle" class="t-small">com a janela do contrato</text>
+  <path d="M85 102 V138" class="edge" marker-end="url(#ar)"/>
+  <path d="M160 175 H288" class="edge" marker-end="url(#ar)"/>
+  <path d="M695 102 V175 H542" class="edge" marker-end="url(#ar)"/>
+
+  <rect x="10" y="260" width="175" height="62" rx="12" class="box-ok"/>
+  <text x="97" y="286" text-anchor="middle" class="t-title">Efetivada</text><text x="97" y="305" text-anchor="middle" class="t-small">e a tarifa do contrato</text>
+  <rect x="205" y="260" width="175" height="62" rx="12" class="box-soft"/>
+  <text x="292" y="286" text-anchor="middle" class="t-title">Em trânsito</text><text x="292" y="305" text-anchor="middle" class="t-small">no prazo: não é quebra</text>
+  <rect x="400" y="260" width="175" height="62" rx="12" class="box-soft"/>
+  <text x="487" y="286" text-anchor="middle" class="t-title">Estornada</text><text x="487" y="305" text-anchor="middle" class="t-small">devolvida pelo destino</text>
+  <rect x="595" y="260" width="175" height="62" rx="12" class="box-bad"/>
+  <text x="682" y="286" text-anchor="middle" class="t-title">Quebra</text><text x="682" y="305" text-anchor="middle" class="t-small">só no banco, só aqui, valor</text>
+  <path d="M330 210 L120 258" class="edge" marker-end="url(#ar)"/>
+  <path d="M385 210 L300 258" class="edge" marker-end="url(#ar)"/>
+  <path d="M445 210 L482 258" class="edge" marker-end="url(#ar)"/>
+  <path d="M500 210 L660 258" class="edge-dash" marker-end="url(#ar)"/>
+</svg>
+</div><figcaption>O conciliador não decide sozinho o que é quebra: ele pergunta ao contrato quando cada transferência deveria liquidar. O que bate vira efetivado, a tarifa dentro do contrato e a devolução se resolvem sozinhas, e só o resto chega a uma pessoa, com referência, valor e o que fazer.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: um livro com dois saldos, e uma conciliação que conhece o prazo</h2>
+  <p>A transferência nasce pendente. Ela reduz o saldo disponível, para o cliente não gastar duas vezes o mesmo dinheiro, mas não o efetivado, que é só o que o banco confirmou. A conciliação é quem a move para efetivada, ou para estornada.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Livro.java</span><pre><code><span class="k">public</span> <span class="k">void</span> registrarEnvio(Transferencia t) {
+    transferencias.putIfAbsent(t.referencia(), t);
+    estados.putIfAbsent(t.referencia(), Estado.PENDENTE);    <span class="c">// a caminho: reserva, não debita</span>
+}
+
+<span class="k">public</span> <span class="k">void</span> efetivar(String referencia) {
+    mudar(referencia, Estado.PENDENTE, Estado.EFETIVADA);
+}
+
+/** Devolvida pelo banco de destino, ou confirmada como nunca executada: o dinheiro volta ao cliente. */
+<span class="k">public</span> <span class="k">void</span> estornar(String referencia, String motivo) {
+    estados.put(referencia, Estado.ESTORNADA);
+    motivosDoEstorno.put(referencia, motivo);
+}
+
+/** O que o banco já confirmou. */
+<span class="k">public</span> long saldoEfetivado(String cliente) {
+    <span class="k">return</span> depositos.getOrDefault(cliente, 0L) - soma(cliente, Estado.EFETIVADA);
+}
+
+/** O que o cliente pode usar: o efetivado menos o que está a caminho. */
+<span class="k">public</span> long saldoDisponivel(String cliente) {
+    <span class="k">return</span> saldoEfetivado(cliente) - soma(cliente, Estado.PENDENTE);
+}</code></pre></div><div class="codecol"><span class="file-tag">ContratoDeLiquidacao.java</span><pre><code><span class="k">public</span> LocalDate liquidacaoEsperada(Operacao operacao, LocalDateTime enviadaEm) {
+    <span class="k">if</span> (operacao == Operacao.CONVENCIONAL &amp;&amp; enviadaEm.toLocalTime().isAfter(CORTE_DA_TED)) {
+        <span class="k">return</span> proximoDiaUtil(enviadaEm.toLocalDate());      <span class="c">// TED depois do corte: D+1 útil</span>
+    }
+    <span class="k">return</span> enviadaEm.toLocalDate();                          <span class="c">// instantânea, ou TED antes do corte: D+0</span>
+}
+
+<span class="k">public</span> long tarifa(Operacao operacao) {
+    <span class="k">return</span> operacao == Operacao.CONVENCIONAL ? 850 : 0;
+}</code></pre></div></div>
+  <p>O conciliador percorre o extrato do dia e, para cada linha, procura a transferência pela referência. Um débito de uma transferência que já não está pendente é uma execução a mais. Uma devolução estorna ao cliente, ou fecha uma execução a mais, se havia. Depois, olha as pendentes que sobraram: dentro do prazo estão em trânsito, fora dele são quebra.</p>
+  <div class="codecol"><span class="file-tag">Conciliador.java</span><pre><code><span class="k">public</span> Resultado conciliar(LocalDate dia, List&lt;LinhaDoExtrato&gt; extrato) {
+    Resultado r = <span class="k">new</span> Resultado(dia);
+    <span class="k">for</span> (LinhaDoExtrato l : extrato) {
+        Optional&lt;Transferencia&gt; t = livro.buscar(l.referencia());
+        <span class="k">if</span> (t.isEmpty()) {
+            r.quebra(SO_NO_BANCO, l.referencia(), l.centavos(), "nenhuma transferência nossa com essa referência");
+            continue;
+        }
+        Livro.Estado estado = livro.estado(l.referencia());
+        <span class="k">switch</span> (l.tipo()) {
+            <span class="k">case</span> DEBITO -&gt; {
+                <span class="k">if</span> (estado != Livro.Estado.PENDENTE) {
+                    livro.registrarExecucaoAMais(l.referencia());
+                    r.quebra(SO_NO_BANCO, l.referencia(), l.centavos(), "executada de novo: pedir a devolução ao banco");
+                } else <span class="k">if</span> (l.centavos() != t.get().centavos()) {
+                    r.quebra(DIVERGENCIA, l.referencia(), l.centavos(), "mandamos " + Console.brl(t.get().centavos()));
+                } else {
+                    livro.efetivar(l.referencia());                       <span class="c">// pendente → efetivada</span>
+                    r.conciliada();
+                }
+            }
+            <span class="k">case</span> TARIFA -&gt; {
+                long contratada = contrato.tarifa(t.get().operacao());
+                <span class="k">if</span> (l.centavos() == contratada) {
+                    livro.lancarTarifa(l.centavos());                     <span class="c">// dentro do contrato: sozinha</span>
+                    r.tarifa();
+                } else {
+                    r.quebra(DIVERGENCIA, l.referencia(), l.centavos(), "tarifa fora do contrato, que diz " + Console.brl(contratada));
+                }
+            }
+            <span class="k">case</span> DEVOLUCAO -&gt; {
+                <span class="k">if</span> (livro.resolverExecucaoAMais(l.referencia())) {
+                    r.devolucaoDeCopia();                                 <span class="c">// voltou a execução a mais</span>
+                } else <span class="k">if</span> (estado == Livro.Estado.EFETIVADA) {
+                    livro.estornar(l.referencia(), "devolvida pelo banco de destino");   <span class="c">// o dinheiro volta</span>
+                    r.devolucao();
+                } else {
+                    r.quebra(SO_NO_BANCO, l.referencia(), l.centavos(), "devolução de uma transferência " + estado);
+                }
+            }
+        }
+    }
+    <span class="k">for</span> (Transferencia t : livro.pendentes()) {
+        <span class="k">if</span> (t.liquidacaoEsperada().isAfter(dia)) {
+            r.emTransito(t);                                              <span class="c">// ainda no prazo: não é quebra</span>
+        } else {
+            r.quebra(SO_NA_PLATAFORMA, t.referencia(), t.centavos(),
+                    "devia ter liquidado em " + t.liquidacaoEsperada().format(Resultado.DIA) + ": confirmar com o banco");
+        }
+    }
+    <span class="k">return</span> r;
+}</code></pre></div>
+  <p class="hint">O simulador da trilha ganhou o extrato de liquidação, gerado a partir do que o banco executou: a TED depois das 16:30 liquida no dia útil seguinte e cobra R$ 8,50, e a devolução aparece no dia útil seguinte ao da liquidação. No cenário 6, as falhas de envio e as devoluções são sorteadas pela semente.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Liquidação síncrona e garantida</h3><p>Se o banco confirma a liquidação na resposta e há consulta confiável, o pendente dura milissegundos. A conciliação diária continua, mas como rede de proteção, não como o que move os estados.</p></div><div class="note warn"><h3>Sem referência no extrato</h3><p>Tudo aqui depende de o banco devolver a referência da plataforma. Sem ela, a conciliação vira casamento por valor, data e conta, com sugestões para uma pessoa confirmar, e dois valores iguais no mesmo dia viram ambiguidade.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Ela encontra a quebra; não a desfaz. Pedir ao banco a devolução de uma execução em dobro, ou estornar um cliente com segurança, é um processo com dono, prazo e trilha de auditoria. E a janela depende de um calendário de dias úteis com feriados, que o simulador não tem.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Alarmes de diferença que todo mundo ignora, cliente reclamando de um débito que "não saiu", ou um saldo da conta no banco que ninguém consegue explicar pelo livro.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Sistema de pagamentos (exemplo 41 do system-design-learning)</td><td>Lá, a conciliação compara livro e extrato pela referência e lista três tipos de diferença. Aqui entram o prazo de liquidação (em trânsito não é quebra), o livro com pendente e efetivado, e o que se resolve sozinho.</td></tr>
+    <tr><td>Idempotência e resultado desconhecido (exemplo 12)</td><td>O 12 evita a execução em dobro na origem e deixa o desconhecido pendente. A conciliação é quem fecha o desconhecido e quem pega a execução em dobro que escapou.</td></tr>
+    <tr><td>Ingestão de arquivos de retorno (exemplo 14)</td><td>O extrato chega como arquivo, e o pipeline do 14 garante que cada linha entra uma vez. A conciliação começa onde ele termina, com as linhas já lidas.</td></tr>
+    <tr><td>Máquina de estados (exemplo 11)</td><td>Pendente, efetivada e estornada são estados do livro, não do status que o banco informa. Um status "liquidada" por webhook não substitui a linha do extrato.</td></tr>
+    <tr><td>Saga e compensação (design-pattern-learning e system-design-learning)</td><td>O estorno de uma pendente que nunca liquidou é uma compensação: desfaz a reserva sem fingir que a transferência não foi tentada.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Pendente e efetivado aparecem com nomes diferentes em quase todo produto financeiro, e a conciliação diária contra o extrato é rotina de tesouraria. As diferenças estão em quem guarda o estado intermediário e em quanto dele é automático.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Pix · Banco Central</span><h3>Um identificador ponta a ponta</h3>
+      <p><b>Problema:</b> conciliar pagamentos instantâneos, 24 horas por dia, entre participantes diferentes.</p>
+      <p><b>Escolha:</b> cada pagamento tem um identificador único ponta a ponta, que chega a quem paga e a quem recebe, e uma devolução tem o seu próprio identificador, ligado ao do pagamento original.</p>
+      <p><b>Por quê:</b> a conciliação deixa de depender de valor e horário. É a referência do exemplo, garantida pelo arranjo.</p>
+      <p><b>Trade-off:</b> TED e boleto seguem com prazos e janelas diferentes, e a mesma plataforma concilia os dois mundos.</p></div>
+    <div class="case"><span class="who">Stripe · saldo da conta</span><h3>Pendente até ficar disponível</h3>
+      <p><b>Problema:</b> mostrar ao lojista quanto ele tem, quando parte do dinheiro ainda não liquidou.</p>
+      <p><b>Escolha:</b> o saldo é dividido em pendente e disponível, e cada movimento informa a data em que passa a disponível. Relatórios de conciliação ligam cada repasse aos movimentos que o compõem.</p>
+      <p><b>Por quê:</b> o lojista vê os dois saldos do exemplo, e o suporte responde "quando cai" pela data, sem investigar.</p>
+      <p><b>Trade-off:</b> dois saldos são mais difíceis de explicar a quem só quer saber "quanto eu tenho".</p></div>
+    <div class="case"><span class="who">TigerBeetle · banco de dados de livro-razão</span><h3>Transferência em duas fases</h3>
+      <p><b>Problema:</b> reservar um valor agora e só decidir depois se ele sai de fato.</p>
+      <p><b>Escolha:</b> uma transferência pendente reserva o valor; depois ela é confirmada ou anulada, inteira ou em parte, com um prazo opcional para expirar.</p>
+      <p><b>Por quê:</b> o pendente vira um conceito do próprio livro, com partidas dobradas, e não uma coluna de status que alguém pode esquecer de atualizar.</p>
+      <p><b>Trade-off:</b> um prazo de expiração menor que o D+1 do banco anula reservas que iam liquidar. O prazo tem que vir do contrato.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se uma TED da véspera vira quebra e se dois erros se anulam em silêncio. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Calendário</td><td class="param">dias úteis e feriados bancários</td><td>calcula a data esperada de liquidação</td><td>—</td><td>calendário sem feriados: toda TED da véspera de feriado vira quebra, e o alarme perde a credibilidade</td></tr>
+      <tr><td>Job diário</td><td class="param">horário da conciliação</td><td>roda depois que o extrato do dia está completo</td><td>—</td><td>rodar antes de o banco fechar o extrato: o que ainda não chegou parece "só na plataforma"</td></tr>
+      <tr><td>SQL</td><td class="param"><code>FULL OUTER JOIN</code> por referência</td><td>mostra os dois lados, inclusive o que só existe num deles</td><td>—</td><td><code>JOIN</code> simples: o que só existe de um lado some do relatório, e é justamente a quebra</td></tr>
+      <tr><td>SQL</td><td class="param"><code>GROUP BY</code> referência, <code>COUNT</code></td><td>pega a mesma referência duas vezes no extrato</td><td>—</td><td>casar por referência com um mapa: a segunda linha sobrescreve a primeira, e a execução em dobro desaparece</td></tr>
+      <tr><td>TigerBeetle</td><td class="param">transferência pendente, <code>timeout</code></td><td>reserva e expira sozinha se não for confirmada</td><td>sem expiração</td><td>prazo menor que a liquidação do banco: a reserva expira antes do extrato chegar</td></tr>
+      <tr><td>Java</td><td class="param"><code>long</code> em centavos ou <code>BigDecimal</code></td><td>valores exatos na comparação</td><td>—</td><td><code>double</code>: R$ 0,10 + R$ 0,20 não é R$ 0,30, e a conciliação acusa divergência de um centavo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">O livro e a conciliação em SQL</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">livro.sql · pendente e efetivado</span>
+<pre><span class="k">CREATE TABLE</span> transferencia (
+  referencia          VARCHAR(40) <span class="k">PRIMARY KEY</span>,
+  cliente             VARCHAR(20) <span class="k">NOT NULL</span>,
+  centavos            BIGINT      <span class="k">NOT NULL</span>,
+<span class="hl">  estado              VARCHAR(10) <span class="k">NOT NULL</span>,  <span class="c">-- PENDENTE, EFETIVADA, ESTORNADA</span></span>
+<span class="hl">  liquidacao_esperada DATE        <span class="k">NOT NULL</span>   <span class="c">-- do contrato, no envio</span></span>
+);
+
+<span class="c">-- o que o cliente pode usar</span>
+<span class="k">SELECT</span> d.centavos
+     - <span class="k">coalesce</span>(<span class="k">sum</span>(t.centavos) <span class="k">FILTER</span> (<span class="k">WHERE</span> t.estado <span class="k">IN</span> ('EFETIVADA', 'PENDENTE')), 0)
+  <span class="k">FROM</span> deposito d <span class="k">LEFT JOIN</span> transferencia t <span class="k">USING</span> (cliente)
+ <span class="k">WHERE</span> d.cliente = :cliente
+ <span class="k">GROUP BY</span> d.centavos;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">conciliacao.sql · os dois lados, com o prazo</span>
+<pre><span class="k">SELECT</span> <span class="k">coalesce</span>(t.referencia, e.referencia) <span class="k">AS</span> referencia,
+       t.centavos <span class="k">AS</span> nosso, e.centavos <span class="k">AS</span> banco, e.vezes,
+       <span class="k">CASE</span>
+         <span class="k">WHEN</span> e.referencia <span class="k">IS NULL AND</span> t.liquidacao_esperada &gt; :dia <span class="k">THEN</span> 'em trânsito'
+         <span class="k">WHEN</span> e.referencia <span class="k">IS NULL</span>     <span class="k">THEN</span> 'só na plataforma'
+         <span class="k">WHEN</span> t.referencia <span class="k">IS NULL</span>     <span class="k">THEN</span> 'só no banco'
+         <span class="k">WHEN</span> e.vezes &gt; 1              <span class="k">THEN</span> 'executada em dobro'
+         <span class="k">WHEN</span> t.centavos &lt;&gt; e.centavos <span class="k">THEN</span> 'divergência'
+         <span class="k">ELSE</span> 'conciliada'
+       <span class="k">END AS</span> situacao
+  <span class="k">FROM</span> (<span class="k">SELECT</span> * <span class="k">FROM</span> transferencia <span class="k">WHERE</span> estado = 'PENDENTE') t
+<span class="hl">  <span class="k">FULL OUTER JOIN</span> (</span>
+       <span class="k">SELECT</span> referencia, <span class="k">min</span>(centavos) <span class="k">AS</span> centavos, <span class="k">count</span>(*) <span class="k">AS</span> vezes
+         <span class="k">FROM</span> extrato <span class="k">WHERE</span> data = :dia <span class="k">AND</span> tipo = 'DEBITO'
+        <span class="k">GROUP BY</span> referencia) e
+    <span class="k">ON</span> e.referencia = t.referencia;</pre>
+      <p class="hint">É a mesma lógica do <code>Conciliador</code> numa consulta só. Uma execução em dobro em dias diferentes não aparece aqui, porque a transferência já não está pendente; ela precisa de uma segunda consulta contra as efetivadas.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Quebras com dono e idade</h3><p>Cada quebra é um caso: responsável, prazo e histórico. A métrica que importa é o valor e a idade das quebras abertas, não a quantidade de linhas conciliadas.</p></div>
+    <div class="note"><h3>Alarme que significa alguma coisa</h3><p>Em trânsito não alerta. Só alerta o que venceu o prazo do contrato. Um alarme que toca todo dia por causa do D+1 ensina o time a ignorar o dia em que é verdade.</p></div>
+    <div class="note"><h3>Estorno com cuidado</h3><p>Estornar uma pendente que não liquidou é dar dinheiro de volta. Confirme com o banco, ou espere uma janela maior que o pior atraso conhecido, e registre quem decidiu.</p></div>
+    <div class="note"><h3>Conciliar também o saldo</h3><p>Além de item a item, compare o saldo da conta no banco com o que o livro explica: efetivadas, tarifas, devoluções e o que está a recuperar. Uma diferença ali é algo que nenhum item mostrou.</p></div>
+    <div class="note"><h3>O contrato muda</h3><p>Corte da TED, tarifa e prazo de devolução mudam por aditivo. Quando a conciliação passa a acusar divergência de tarifa em todas as TEDs, o mais provável é o contrato desatualizado, não o banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é conciliação bancária?</summary><p>Comparar, item a item, o que a plataforma registrou com o que o banco de fato movimentou, e tratar cada diferença como um caso. O extrato de liquidação é a fonte de verdade sobre o dinheiro.</p></details>
+    <details><summary>Por que não basta comparar o total do dia?</summary><p>Porque o prazo de liquidação desloca valores entre dias, o que gera alarmes falsos, e porque erros de sinais opostos se anulam. E mesmo quando o total não bate, ele não diz qual transferência está errada.</p></details>
+    <details><summary>Qual a diferença entre saldo efetivado e disponível?</summary><p>O efetivado é o que o banco confirmou. O disponível é o efetivado menos o que está a caminho: o cliente não pode gastar o que já mandou, mesmo antes de o banco liquidar.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como saber se uma transferência sem linha no extrato é erro?</summary><p>Pelo prazo do contrato. Uma TED depois do corte liquida no próximo dia útil: até lá está em trânsito. Só depois da data esperada, com o extrato daquele dia completo, ela vira quebra "só na plataforma".</p></details>
+    <details><summary>O banco executou a mesma transferência duas vezes. Como a conciliação percebe?</summary><p>A segunda linha de débito chega para uma transferência que já não está pendente. Ela não é casada de novo: vira quebra "só no banco", e o valor a mais é da plataforma recuperar, não do cliente pagar.</p></details>
+    <details><summary>O que fazer automaticamente e o que deixar para uma pessoa?</summary><p>Automático é o que tem regra clara: débito que bate efetiva, tarifa igual à do contrato é lançada, devolução estorna. O que exige decisão, como pedir dinheiro de volta ao banco ou estornar uma pendente vencida, fica com uma pessoa, com o caso descrito.</p></details>
+    <details><summary>Como uma devolução interage com uma execução em dobro?</summary><p>Se a transferência tinha uma execução a mais, a devolução fecha essa cópia, e o cliente continua debitado uma vez. Estornar ao cliente nesse caso devolveria a ele um dinheiro que de fato saiu.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>A conciliação acusa diferença todo dia e ninguém olha. O que você muda?</summary>
+      <p>Separo o que está no prazo do que venceu. A maior parte dos alarmes diários costuma ser o D+1 de TEDs e boletos. Com a data esperada no livro, em trânsito deixa de ser alarme.</p>
+      <p class="fu"><b>Follow-up:</b> "E o que sobra?" Vira caso com dono, referência, valor e ação sugerida, ordenado por valor e idade.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar a tolerância de valor para o alarme parar de tocar.</p></details>
+    <details><summary>Um cliente diz que foi debitado e o dinheiro não chegou. Como responder?</summary>
+      <p>Pela referência: o livro diz se está pendente, efetivada ou estornada, e a conciliação diz se o banco liquidou. Pendente dentro do prazo é "a caminho, liquida em tal data"; vencida sem linha no extrato é quebra, e o caso já existe.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o banco liquidou e o destino diz que não recebeu?" Então o problema está depois do banco, e a referência ponta a ponta é o que o banco de destino vai pedir.</p>
+      <p class="pit"><b>Erro comum:</b> responder pelo status do webhook, que diz o que o banco aceitou, não o que liquidou.</p></details>
+    <details><summary>Vale estornar automaticamente toda pendente vencida?</summary>
+      <p>Só com uma janela maior que o pior atraso conhecido e sem consulta disponível. Senão, a plataforma devolve o dinheiro ao cliente e, um dia depois, a linha do extrato aparece: agora o cliente tem o dinheiro e a transferência também saiu.</p>
+      <p class="fu"><b>Follow-up:</b> "E se isso acontecer?" A linha chega para uma transferência estornada: é quebra só no banco, e o caso vira cobrar o cliente ou absorver.</p>
+      <p class="pit"><b>Erro comum:</b> usar o timeout da reserva do livro como prazo de liquidação.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=15
+./mvnw -q compile exec:java -Dexec.args=reconciliation</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/reconciliation/ConciliacaoDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=15</code>.</p>
+  <p class="hint">Cenários: pendente e efetivado, a conciliação pelo total, a conciliação item a item com a janela, devolução e tarifa, o resultado desconhecido do exemplo 12 e um mês de transferências com falhas e devoluções sorteadas pela semente. Saída real da demo:</p>
+  <pre class="where">=============================================================================
+1. Pendente × efetivado: o saldo que o banco confirmou e o que está a caminho
+=============================================================================
+  12:30  T-001 Pix de R$ 300,00                   antes R$ 4.700,00  · depois: efetivado R$ 5.000,00  disponível R$ 4.700,00
+  17:10  T-002 TED de R$ 1.200,00 (após o corte)  antes R$ 3.500,00  · depois: efetivado R$ 5.000,00  disponível R$ 3.500,00
+  conciliação de 02/03: 1 conciliada, 1 em trânsito (T-002 liquida em 03/03), nenhuma quebra
+         saldo de cli-1                           antes R$ 3.500,00  · depois: efetivado R$ 4.700,00  disponível R$ 3.500,00
+  conciliação de 03/03: 1 conciliada, resolvidas sozinhas: 1 tarifa, nenhuma quebra
+         saldo de cli-1                           antes R$ 3.500,00  · depois: efetivado R$ 3.500,00  disponível R$ 3.500,00
+  Antes, o saldo é final no envio. Depois, a TED fica pendente até o extrato de 03/03 confirmá-la.
+
+=====================================
+2. Antes: conciliar pelo total do dia
+=====================================
+  02/03  TED de R$ 1.200,00 às 17:10, que liquida em 03/03
+  03/03  Pix de R$ 450,00
+  04/03  T-003 Pix de R$ 300,00: a resposta se perde, a plataforma repete, o banco executa duas vezes
+         T-004 Pix de R$ 300,00: o pedido se perde duas vezes, o banco não executa
+
+  conciliação de 02/03: diferença de R$ -1.200,00
+  conciliação de 03/03: diferença de R$ 1.200,00
+  conciliação de 04/03: conciliado
+  cli-4 debitado em R$ 300,00 por uma transferência que não existiu; o banco pagou T-003 duas vezes.
+  Os dois primeiros alarmes eram só o D+1 da TED, e o terceiro dia "bateu" com dois erros que se anulam.
+
+=================================================================
+3. Depois: item a item, pela referência, com a janela do contrato
+=================================================================
+  conciliação de 02/03: 0 conciliadas, 1 em trânsito (T-001 liquida em 03/03), nenhuma quebra
+  conciliação de 03/03: 2 conciliadas, resolvidas sozinhas: 1 tarifa, nenhuma quebra
+  conciliação de 04/03: 1 conciliada, 2 quebras
+         só no banco: T-003 R$ 300,00 (executada de novo: pedir a devolução ao banco)
+         só na plataforma: T-004 R$ 300,00 (devia ter liquidado em 04/03: confirmar com o banco)
+  A TED de 02/03 não é quebra: está no prazo. Os erros de 04/03 aparecem com nome, valor e o que fazer.
+
+=========================================================================
+4. Devolução e tarifa: o que se resolve sozinho, e o que foge do contrato
+=========================================================================
+  13:00  T-001 TED de R$ 800,00 de cli-1, que o banco de destino vai devolver
+  14:00  T-002 TED de R$ 500,00 de cli-2, com tarifa de R$ 12,00 em vez de R$ 8,50
+  conciliação de 02/03
+         antes:  conciliado
+         depois: 2 conciliadas, resolvidas sozinhas: 1 tarifa, 1 quebra
+                 divergência: T-002 R$ 12,00 (tarifa fora do contrato, que diz R$ 8,50)
+  conciliação de 03/03
+         antes:  conciliado
+         depois: 0 conciliadas, resolvidas sozinhas: 1 devolução estornada, nenhuma quebra
+  saldo de cli-1                                  antes R$ 4.200,00  · depois: efetivado R$ 5.000,00  disponível R$ 5.000,00
+  tarifas lançadas pelo depois: R$ 8,50; a de R$ 12,00 espera alguém decidir. O antes não vê tarifa nem devolução.
+
+=================================================================
+5. O resultado desconhecido do exemplo 12, resolvido pelo extrato
+=================================================================
+  13:00  T-001 Pix de R$ 700,00 de cli-1: timeout, e o Boreal não tem consulta (o banco executou)
+  13:05  T-002 Pix de R$ 250,00 de cli-2: timeout (o pedido se perdeu, o banco não executou)
+         a plataforma não repete: as duas ficam pendentes, como manda o exemplo 12 para o Boreal
+  conciliação de 02/03
+         antes:  diferença de R$ -250,00
+         depois: 1 conciliada, 1 quebra
+                 só na plataforma: T-002 R$ 250,00 (devia ter liquidado em 02/03: confirmar com o banco)
+  o time confirma com o banco e estorna T-002 no livro
+  saldo de cli-1                                  antes R$ 4.300,00  · depois: efetivado R$ 4.300,00  disponível R$ 4.300,00
+  saldo de cli-2                                  antes R$ 4.750,00  · depois: efetivado R$ 5.000,00  disponível R$ 5.000,00
+  O extrato fecha o que o timeout deixou em aberto. Sem ele, T-002 seria um débito sem transferência.
+
+================================================================================================
+6. Um mês de transferências no Boreal: falhas, repetições e devoluções sorteadas pela semente 15
+================================================================================================
+  20 dias úteis, 204 transferências, 317 linhas de extrato
+
+── antes: conciliação pelo total ───────────────────────────────
+  dias com "diferença": 18 de 20; dias que "bateram" com erro dentro: 1
+  clientes debitados por transferência que o banco não executou: R$ 1.033,00
+  devoluções que voltaram ao banco e não ao cliente:           R$ 5.414,00
+  execuções em dobro, pagas pela plataforma sem ninguém ver:   R$ 13.213,00
+
+── depois: item a item, com a janela ───────────────────────────
+  203 conciliadas; resolvidas sozinhas: 96 tarifas e 6 devoluções estornadas
+  quebras no mês: 12 só no banco, 1 só na plataforma, 0 divergências
+  em aberto no fim: R$ 13.213,00 a pedir de volta ao banco, R$ 1.033,00 a estornar a clientes
+  em trânsito no fim: 0; saldo efetivado dos clientes contra o extrato do banco: bate</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const brl = c => (c < 0 ? "R$ -" : "R$ ") + (Math.abs(c) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const INICIAL = 500000, TARIFA = 850;
+  const DIAS = ["02/03", "03/03", "04/03", "05/03", "06/03", "09/03", "10/03", "11/03", "12/03", "13/03"];
+  let st;
+
+  function reset() {
+    st = { dia: 0, seq: 0, ts: [], extratos: [],
+      A: { saldo: INICIAL, enviado: {}, log: [] },
+      D: { estado: {}, aMais: {}, log: [], abertas: new Map() } };
+  }
+  const ref = () => "T-" + String(++st.seq).padStart(3, "0");
+
+  // O que o banco faz: liquida em D+0 (Pix, TED antes do corte) ou D+1; executa 0, 1 ou 2 vezes.
+  function mandar(tipo) {
+    if (st.dia >= DIAS.length - 1) return;
+    const t = { ref: ref(), dia: st.dia, valor: 30000, ted: false, execs: 1, devolve: false };
+    if (tipo === "ted") { t.valor = 120000; t.ted = true; }
+    if (tipo === "resposta") t.execs = 2;
+    if (tipo === "pedido") t.execs = 0;
+    if (tipo === "devolvida") { t.valor = 80000; t.ted = true; t.devolve = true; t.antesDoCorte = true; }
+    t.liq = t.ted && !t.antesDoCorte ? t.dia + 1 : t.dia;
+    st.ts.push(t);
+    st.A.saldo -= t.valor; st.A.enviado[t.dia] = (st.A.enviado[t.dia] || 0) + t.valor;
+    st.D.estado[t.ref] = "PENDENTE";
+    const nome = { pix: "Pix R$ 300,00", ted: "TED R$ 1.200,00 às 17:10 (liquida em " + DIAS[t.liq] + ")", resposta: "Pix R$ 300,00, resposta perdida: repete",
+                   pedido: "Pix R$ 300,00, pedido perdido duas vezes", devolvida: "TED R$ 800,00 às 13:00 (o destino vai devolver)" }[tipo];
+    const linha = DIAS[st.dia] + "  " + t.ref + " " + nome;
+    st.A.log.push(linha); st.D.log.push(linha);
+  }
+
+  function extrato(d) {
+    const ls = [];
+    for (const t of st.ts) for (let i = 0; i < t.execs; i++) {
+      if (t.liq === d) { ls.push({ ref: t.ref, tipo: "DEBITO", valor: t.valor }); if (t.ted) ls.push({ ref: t.ref, tipo: "TARIFA", valor: TARIFA }); }
+      if (t.devolve && t.liq + 1 === d) ls.push({ ref: t.ref, tipo: "DEVOLUCAO", valor: t.valor });
+    }
+    return ls;
+  }
+
+  function fechar() {
+    if (st.dia >= DIAS.length - 1) return;
+    const d = st.dia, ex = extrato(d), D = st.D;
+    st.extratos.push(...ex);
+    // antes: total de débitos contra total enviado
+    const dif = ex.filter(l => l.tipo === "DEBITO").reduce((s, l) => s + l.valor, 0) - (st.A.enviado[d] || 0);
+    st.A.log.push("       conciliação de " + DIAS[d] + ": " + (dif === 0 ? "conciliado" : "diferença de " + brl(dif)));
+    // depois: item a item, com a janela
+    let conc = 0, tar = 0, dev = 0, copia = 0; const q = [], transito = [];
+    for (const l of ex) {
+      const t = st.ts.find(x => x.ref === l.ref), e = D.estado[l.ref];
+      if (l.tipo === "DEBITO") {
+        if (e !== "PENDENTE") { D.aMais[l.ref] = (D.aMais[l.ref] || 0) + 1; q.push("só no banco: " + l.ref + " " + brl(l.valor) + " (executada de novo)"); }
+        else { D.estado[l.ref] = "EFETIVADA"; conc++; }
+      } else if (l.tipo === "TARIFA") tar++;
+      else if (D.aMais[l.ref]) { D.aMais[l.ref]--; copia++; }
+      else if (e === "EFETIVADA") { D.estado[l.ref] = "ESTORNADA"; dev++; }
+    }
+    for (const t of st.ts) if (D.estado[t.ref] === "PENDENTE") {
+      if (t.liq > d) transito.push(t.ref + " liquida em " + DIAS[t.liq]);
+      else q.push("só na plataforma: " + t.ref + " " + brl(t.valor) + " (devia ter liquidado em " + DIAS[t.liq] + ")");
+    }
+    let s = "       conciliação de " + DIAS[d] + ": " + conc + (conc === 1 ? " conciliada" : " conciliadas");
+    const auto = [];
+    if (tar) auto.push(tar + (tar === 1 ? " tarifa" : " tarifas"));
+    if (dev) auto.push(dev + (dev === 1 ? " devolução estornada" : " devoluções estornadas"));
+    if (copia) auto.push(copia + " devolução de execução em dobro");
+    if (auto.length) s += ", sozinhas: " + auto.join(" e ");
+    if (transito.length) s += ", em trânsito: " + transito.join(", ");
+    s += q.length ? ", " + q.length + (q.length === 1 ? " quebra" : " quebras") : ", nenhuma quebra";
+    D.log.push(s); q.forEach(x => D.log.push("         " + x));
+    st.dia++;
+  }
+
+  function verdade() {
+    // pelo extrato: quanto de fato saiu e não voltou, uma vez por referência
+    let debitado = 0, aRecuperar = 0;
+    for (const t of st.ts) {
+      const k = st.extratos.filter(l => l.ref === t.ref && l.tipo === "DEBITO").length;
+      const m = st.extratos.filter(l => l.ref === t.ref && l.tipo === "DEVOLUCAO").length;
+      if (k - m >= 1) debitado += t.valor;
+      if (k - m > 1) aRecuperar += (k - m - 1) * t.valor;
+    }
+    return { saldo: INICIAL - debitado, aRecuperar };
+  }
+
+  function render() {
+    const D = st.D, v = verdade();
+    const soma = e => st.ts.filter(t => D.estado[t.ref] === e).reduce((s, t) => s + t.valor, 0);
+    const efetivado = INICIAL - soma("EFETIVADA"), disponivel = efetivado - soma("PENDENTE");
+    const pendentes = st.ts.filter(t => D.estado[t.ref] === "PENDENTE");
+    const vencidas = pendentes.filter(t => t.liq < st.dia);
+    const emTransito = pendentes.length - vencidas.length;
+    const aMais = st.ts.reduce((s, t) => s + (D.aMais[t.ref] || 0) * t.valor, 0);
+    $("b-big").textContent = "saldo:      " + brl(st.A.saldo) + "\n(final desde o envio)";
+    $("a-big").textContent = "efetivado:  " + brl(efetivado) + "\ndisponível: " + brl(disponivel);
+    $("b-ver").textContent = brl(v.saldo) + " (" + st.extratos.length + " linhas até " + (st.dia ? DIAS[st.dia - 1] : "—") + ")";
+    $("a-ver").textContent = brl(v.saldo);
+    $("a-q").textContent = (aMais ? brl(aMais) + " a recuperar do banco" : "nada só no banco") + " · " +
+      (vencidas.length ? vencidas.length + " vencida(s), " + brl(vencidas.reduce((s, t) => s + t.valor, 0)) : "nada vencido") +
+      (emTransito ? " · " + emTransito + " em trânsito/hoje" : "");
+    $("b-log").textContent = st.A.log.length ? st.A.log.join("\n") : "hoje é " + DIAS[st.dia] + ": mande uma transferência";
+    $("a-log").textContent = D.log.length ? D.log.join("\n") : "hoje é " + DIAS[st.dia] + ": mande uma transferência";
+    const ve = $("verdict");
+    let cls = "", txt = "Hoje é " + DIAS[st.dia] + ". Mande transferências e feche o dia.";
+    const pend = st.ts.filter(t => t.liq >= st.dia).reduce((s, t) => s + t.valor, 0);
+    const diferenca = v.saldo - pend - st.A.saldo;
+    if (st.dia >= DIAS.length - 1) txt = "Fim da semana. Recomece para outra.";
+    if (st.dia > 0) {
+      if (diferenca !== 0 || v.aRecuperar) {
+        cls = "bad";
+        const partes = [];
+        if (diferenca !== 0) partes.push("o saldo do cliente está " + brl(Math.abs(diferenca)) + (diferenca > 0 ? " abaixo" : " acima") + " do que o extrato explica");
+        if (v.aRecuperar) partes.push("o banco pagou " + brl(v.aRecuperar) + " a mais, e a conciliação pelo total não diz nada sobre isso");
+        txt = "💥 Antes: " + partes.join("; ") + ". Depois: efetivado igual ao extrato, " + brl(efetivado) + (vencidas.length || aMais ? ", com as quebras nomeadas." : ".");
+      } else {
+        cls = "ok"; txt = "✓ Até aqui o saldo das duas versões é explicado pelo extrato. Tente a resposta perdida e o pedido perdido no mesmo dia, ou a devolução.";
+      }
+    }
+    ve.className = "verdict " + cls; ve.textContent = txt;
+  }
+
+  document.querySelectorAll("[data-e]").forEach(b => b.addEventListener("click", () => {
+    const e = b.dataset.e;
+    if (e === "reset") reset(); else if (e === "fechar") fechar(); else mandar(e);
+    render();
+  }));
+  reset(); render();
+})();
+
+</script>
+</html>
