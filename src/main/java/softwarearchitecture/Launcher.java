@@ -3,9 +3,20 @@ package softwarearchitecture;
 import softwarearchitecture.architecture.aggregate.AggregateDemo;
 import softwarearchitecture.architecture.clean.CleanArchitectureDemo;
 import softwarearchitecture.architecture.contexts.ContextsDemo;
+import softwarearchitecture.architecture.events.EventosDemo;
 import softwarearchitecture.architecture.fitness.FitnessFunctionsDemo;
 import softwarearchitecture.architecture.modular.ModularMonolithDemo;
+import softwarearchitecture.architecture.slices.FatiasDemo;
 import softwarearchitecture.architecture.strangler.StranglerFigDemo;
+import softwarearchitecture.connectivity.idempotency.IdempotenciaDemo;
+import softwarearchitecture.connectivity.statemachine.MaquinaDeEstadosDemo;
+import softwarearchitecture.connectivity.cells.CelulasDemo;
+import softwarearchitecture.connectivity.consent.ConsentimentoDemo;
+import softwarearchitecture.connectivity.reconciliation.ConciliacaoDemo;
+import softwarearchitecture.connectivity.returnfiles.ArquivosDeRetornoDemo;
+import softwarearchitecture.connectivity.webhooks.WebhooksDemo;
+import softwarearchitecture.testing.load.CargaDemo;
+import softwarearchitecture.testing.simulation.SimulacaoDemo;
 import softwarearchitecture.testing.contract.ContractTestingDemo;
 import softwarearchitecture.testing.doubles.TestDoublesDemo;
 import softwarearchitecture.testing.mutation.MutationTestingDemo;
@@ -46,7 +57,18 @@ public final class Launcher {
             new Example("07", "test-doubles", "Test doubles", "testing/07-test-doubles.html", TestDoublesDemo::main),
             new Example("08", "property-based", "Property-based testing", "testing/08-property-based.html", PropertyBasedDemo::main),
             new Example("09", "mutation-testing", "Mutation testing", "testing/09-mutation-testing.html", MutationTestingDemo::main),
-            new Example("10", "contract-testing", "Consumer-driven contract testing", "testing/10-contract-testing.html", ContractTestingDemo::main));
+            new Example("10", "contract-testing", "Consumer-driven contract testing", "testing/10-contract-testing.html", ContractTestingDemo::main),
+            new Example("11", "state-machine", "Máquina de estados e ACL de status por banco", "connectivity/11-state-machine.html", MaquinaDeEstadosDemo::main),
+            new Example("12", "idempotency", "Idempotência e resultado desconhecido", "connectivity/12-idempotency.html", IdempotenciaDemo::main),
+            new Example("13", "webhooks", "Webhooks confiáveis: entrada e saída", "connectivity/13-webhooks.html", WebhooksDemo::main),
+            new Example("14", "return-files", "Ingestão idempotente de arquivos de retorno", "connectivity/14-return-files.html", ArquivosDeRetornoDemo::main),
+            new Example("15", "reconciliation", "Reconciliação, liquidação D+1 e livro pendente × efetivado", "connectivity/15-reconciliation.html", ConciliacaoDemo::main),
+            new Example("16", "consent", "Gestão de consentimento (Open Finance)", "connectivity/16-consent.html", ConsentimentoDemo::main),
+            new Example("17", "cells", "Cell-based architecture com hot connector e retry storm", "connectivity/17-cells.html", CelulasDemo::main),
+            new Example("18", "simulation-testing", "Deterministic simulation testing", "testing/18-deterministic-simulation.html", SimulacaoDemo::main),
+            new Example("19", "load-testing", "Load testing", "testing/19-load-testing.html", CargaDemo::main),
+            new Example("20", "event-driven", "Arquitetura orientada a eventos: coreografia e orquestração", "architecture/20-event-driven.html", EventosDemo::main),
+            new Example("21", "vertical-slices", "Vertical Slice Architecture", "architecture/21-vertical-slices.html", FatiasDemo::main));
 
     private Launcher() {
     }
