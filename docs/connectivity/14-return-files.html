@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ingestão idempotente de arquivos de retorno · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.15rem var(--font-mono); margin: 4px 0 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0 0 10px; }
+@media (min-width: 821px) { .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html" aria-current="page">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 14</span>
+  <h1>Ingestão idempotente de arquivos de retorno</h1>
+  <p class="lede">O Boreal não tem webhook nem consulta. Os créditos nas contas das lojas chegam num arquivo de retorno por dia, deixado numa caixa postal. O arquivo é reenviado com outro nome, chega cortado porque alguém leu enquanto o banco gravava, vem retificado com as linhas de antes e mais algumas, traz um código que ninguém conhecia. E o processo que o lê cai no meio. A defesa é um pipeline em que cada etapa pode recusar: conteúdo já visto, layout do banco, estrutura do arquivo e, no fim, um lançamento por vez, idempotente pelo número que o banco dá a cada um.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Um dia de arquivo do Boreal, e o que cada versão faz com ele</h2>
+  <p class="hint">O dia tem 8 lançamentos, R$ 2.720,40, no arquivo <code>RET_0302.txt</code>. Ligue um ou mais incidentes. O roteiro é o mesmo da demo, e cada incidente sozinho reproduz um dos cenários 2 a 6.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Incidentes do dia (pode ligar vários)</span>
+    <div class="seg">
+      <button data-i="truncado" aria-pressed="false">Lido pela metade</button>
+      <button data-i="codigo" aria-pressed="false">Código novo (17)</button>
+      <button data-i="queda" aria-pressed="false">Queda no 6º crédito</button>
+      <button data-i="reenvio" aria-pressed="false">Reenvio com outro nome</button>
+      <button data-i="retificador" aria-pressed="false">Retificador cumulativo</button>
+    </div></div>
+  <div><span class="group-label">Dia</span>
+    <div class="seg">
+      <button data-i="limpar">Sem incidentes</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: linha a linha, pelo nome do arquivo</h3>
+    <p class="state-big" id="b-big"></p>
+    <dl class="kv"><dt>a mais</dt><dd id="b-mais"></dd><dt>faltando</dt><dd id="b-falta"></dd></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3>Depois: pipeline idempotente pelo NSU</h3>
+    <p class="state-big" id="a-big"></p>
+    <dl class="kv"><dt>a mais</dt><dd id="a-mais"></dd><dt>faltando</dt><dd id="a-falta"></dd><dt>para análise</dt><dd id="a-an"></dd></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<div class="verdict" id="verdict" style="margin-top:12px"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o nome identifica o arquivo, e cada linha credita na hora</h2>
+  <p>O importador varre a caixa postal, pula os nomes que já importou e, para cada arquivo novo, lê as linhas de detalhe e credita a conta na hora. Só no fim ele guarda o nome como importado. Parece razoável, e funciona no dia em que nada dá errado. Nos outros dias:</p>
+  <ul>
+    <li><b>Reenvio com outro nome.</b> O banco manda de novo o mesmo conteúdo, como <code>_REENVIO</code>. O nome é novo, e todas as linhas creditam outra vez.</li>
+    <li><b>Retificador.</b> O banco corrige o dia com um arquivo cumulativo: as linhas de antes, as que chegaram atrasadas e uma com outro valor. Todas creditam, inclusive as que já tinham creditado.</li>
+    <li><b>Lido pela metade.</b> A varredura lista o arquivo enquanto o banco ainda grava. O importador credita as linhas que já estão lá, guarda o nome e, quando o arquivo fica completo, o pula: o resto nunca entra.</li>
+    <li><b>Código novo.</b> Uma linha com um código que ninguém mapeou interrompe o arquivo. As linhas anteriores já creditaram, e a próxima varredura começa do início.</li>
+    <li><b>Queda no meio.</b> O processo morre no sexto crédito. Ao reiniciar, o nome não está entre os importados, e as cinco primeiras linhas creditam de novo.</li>
+  </ul>
+  <p>Repare que o importador tem o NSU de cada linha e o leva para o histórico do crédito. Ele só não o usa para decidir se aquele lançamento já foi aplicado.</p>
+  <div class="codecol"><span class="file-tag">ANTES · ImportadorIngenuo.java</span><pre><code><span class="k">public</span> List&lt;String&gt; varrer(CaixaPostal caixa) {
+    List&lt;String&gt; ocorrencias = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (Arquivo arquivo : caixa.listar()) {
+        <span class="k">if</span> (importados.contains(arquivo.nome())) {
+            continue;                                         <span class="c">// o nome identifica o arquivo</span>
+        }
+        int creditadas = 0;
+        <span class="k">try</span> {
+            <span class="k">for</span> (String linha : arquivo.conteudo().lines().toList()) {
+                <span class="k">if</span> (!linha.startsWith("1")) {
+                    continue;                                 <span class="c">// pula cabeçalho e trailer</span>
+                }
+                long nsu = Long.parseLong(linha.substring(1, 9));
+                String conta = linha.substring(9, 19).trim();
+                String codigo = linha.substring(19, 21);
+                long centavos = Long.parseLong(linha.substring(21, 34));
+                <span class="k">if</span> (!codigos.contains(codigo)) {
+                    <span class="k">throw</span> <span class="k">new</span> IllegalStateException("código desconhecido: " + codigo);
+                }
+                contas.creditar(conta, centavos, "Boreal:" + nsu);   <span class="c">// o NSU vai só para o histórico</span>
+                creditadas++;
+            }
+            importados.add(arquivo.nome());                   <span class="c">// só marca no fim</span>
+            ocorrencias.add(arquivo.nome() + ": " + creditadas + " linhas creditadas");
+        } <span class="k">catch</span> (RuntimeException e) {                        <span class="c">// registra e segue para o próximo arquivo</span>
+            ocorrencias.add(arquivo.nome() + ": erro (" + e.getMessage() + ") depois de "
+                    + creditadas + " linhas creditadas; tenta de novo na próxima varredura");
+        }
+    }
+    <span class="k">return</span> ocorrencias;
+}</code></pre></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Um pipeline de filtros, e a garantia no último</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 275" role="img" aria-label="A caixa postal alimenta um pipeline de quatro filtros: conteúdo já visto, leitor do banco, estrutura do arquivo e aplicação por NSU. O primeiro descarta repetidos, o segundo manda linhas sem tradução para a quarentena, o terceiro recusa arquivos incompletos, e o quarto credita as contas ou manda conflitos para análise.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="10" y="22" class="t-accent">CADA FILTRO PODE PARAR O ARQUIVO OU UMA LINHA</text>
+  <rect x="10" y="40" width="120" height="70" rx="12" class="box-soft"/>
+  <text x="70" y="70" text-anchor="middle" class="t-title">Caixa postal</text><text x="70" y="90" text-anchor="middle" class="t-small">SFTP do banco</text>
+  <rect x="166" y="40" width="128" height="70" rx="12" class="box-accent"/>
+  <text x="230" y="66" text-anchor="middle" class="t-title">1. Já visto?</text><text x="230" y="86" text-anchor="middle" class="t-small">SHA-256 do</text><text x="230" y="100" text-anchor="middle" class="t-small">conteúdo</text>
+  <rect x="322" y="40" width="128" height="70" rx="12" class="box-accent"/>
+  <text x="386" y="66" text-anchor="middle" class="t-title">2. Leitor</text><text x="386" y="86" text-anchor="middle" class="t-small">layout do banco</text><text x="386" y="100" text-anchor="middle" class="t-small">→ registros</text>
+  <rect x="478" y="40" width="128" height="70" rx="12" class="box-accent"/>
+  <text x="542" y="66" text-anchor="middle" class="t-title">3. Estrutura</text><text x="542" y="86" text-anchor="middle" class="t-small">trailer: linhas</text><text x="542" y="100" text-anchor="middle" class="t-small">e soma conferem</text>
+  <rect x="634" y="40" width="136" height="70" rx="12" class="box-ok"/>
+  <text x="702" y="66" text-anchor="middle" class="t-title">4. Aplicar</text><text x="702" y="86" text-anchor="middle" class="t-small">por NSU, uma</text><text x="702" y="100" text-anchor="middle" class="t-small">transação por linha</text>
+  <path d="M130 75 H164" class="edge" marker-end="url(#ar)"/>
+  <path d="M294 75 H320" class="edge" marker-end="url(#ar)"/>
+  <path d="M450 75 H476" class="edge" marker-end="url(#ar)"/>
+  <path d="M606 75 H632" class="edge" marker-end="url(#ar)"/>
+
+  <rect x="166" y="160" width="128" height="56" rx="12" class="box-soft"/>
+  <text x="230" y="184" text-anchor="middle" class="t-title">Repetido</text><text x="230" y="202" text-anchor="middle" class="t-small">ignora o reenvio</text>
+  <rect x="322" y="160" width="128" height="56" rx="12" class="box-soft"/>
+  <text x="386" y="184" text-anchor="middle" class="t-title">Quarentena</text><text x="386" y="202" text-anchor="middle" class="t-small">código sem tradução</text>
+  <rect x="478" y="160" width="128" height="56" rx="12" class="box-bad"/>
+  <text x="542" y="184" text-anchor="middle" class="t-title">Recusado</text><text x="542" y="202" text-anchor="middle" class="t-small">espera nova versão</text>
+  <rect x="634" y="160" width="136" height="56" rx="12" class="box-ok"/>
+  <text x="702" y="184" text-anchor="middle" class="t-title">Contas</text><text x="702" y="202" text-anchor="middle" class="t-small">crédito e NSU</text>
+  <path d="M230 110 V158" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M386 110 V158" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M542 110 V158" class="edge-dash" marker-end="url(#ar)"/>
+  <path d="M702 110 V158" class="edge" marker-end="url(#ar)"/>
+  <text x="702" y="240" text-anchor="middle" class="t-small">mesmo NSU, outro valor:</text><text x="702" y="256" text-anchor="middle" class="t-small">conflito para análise</text>
+  <text x="386" y="240" text-anchor="middle" class="t-small">reprocessada quando</text><text x="386" y="256" text-anchor="middle" class="t-small">o código é mapeado</text>
+  <text x="542" y="240" text-anchor="middle" class="t-small">não marca o arquivo:</text><text x="542" y="256" text-anchor="middle" class="t-small">a próxima varredura relê</text>
+</svg>
+</div><figcaption>Os filtros 1 e 3 decidem sobre o arquivo inteiro; o 2 e o 4, sobre cada linha. O hash do filtro 1 é um atalho: evita reler um reenvio. A garantia está no 4, porque um retificador tem conteúdo novo e linhas velhas. O arquivo só é marcado como importado depois da última linha. É o padrão Pipes and Filters do exemplo 32 do design-pattern-learning, com o leitor de cada banco como filtro trocável.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: recusar o arquivo inteiro, ou aplicar uma linha por vez</h2>
+  <p>O importador encadeia os filtros. Um conteúdo já importado é repetido, com qualquer nome. Um arquivo que não confere com o próprio trailer é recusado e não é marcado: a próxima varredura tenta de novo, e o mais comum é que ele já esteja completo. Só um arquivo íntegro chega às linhas, e só depois da última ele é marcado.</p>
+  <div class="codecol"><span class="file-tag">Importador.java</span><pre><code><span class="k">public</span> Relatorio importar(Arquivo arquivo) {
+    String hash = sha256(arquivo.conteudo());
+    <span class="k">if</span> (importados.contains(hash)) {
+        <span class="k">return</span> Relatorio.repetido(arquivo.nome());                 <span class="c">// mesmo conteúdo, com qualquer nome</span>
+    }
+    Leitura leitura = leitor.ler(arquivo.nome(), arquivo.conteudo());
+    Optional&lt;String&gt; problema = leitura.problemaNaEstrutura();     <span class="c">// cabeçalho, trailer, contagem e soma</span>
+    <span class="k">if</span> (problema.isPresent()) {
+        <span class="k">return</span> Relatorio.recusado(arquivo.nome(), problema.get()); <span class="c">// não marca: a próxima varredura tenta de novo</span>
+    }
+    int aplicados = 0, jaAplicados = 0, conflitos = 0;
+    <span class="k">for</span> (Registro r : leitura.registros()) {
+        <span class="k">switch</span> (lancamentos.aplicar(r)) {                          <span class="c">// cada linha, uma transação</span>
+            <span class="k">case</span> APLICADO -&gt; aplicados++;
+            <span class="k">case</span> JA_APLICADO -&gt; jaAplicados++;
+            <span class="k">case</span> CONFLITO -&gt; conflitos++;
+        }
+    }
+    leitura.linhasEmQuarentena().forEach(l -&gt; quarentena.putIfAbsent(l.chave(), l));
+    importados.add(hash);                                          <span class="c">// só depois de todas as linhas</span>
+    <span class="k">return</span> <span class="k">new</span> Relatorio(arquivo.nome(), Relatorio.Situacao.IMPORTADO, "",
+            aplicados, jaAplicados, conflitos, leitura.linhasEmQuarentena().size());
+}</code></pre></div>
+  <p>O leitor é o único que conhece o layout do Boreal, posicional, inspirado no CNAB. Uma linha com código sem tradução não para o arquivo: entra na contagem do trailer e vai para a quarentena, como chegou. O leitor do Aurora lê CSV e entrega os mesmos registros. A estrutura confere o que o banco declarou no trailer contra o que de fato chegou.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">LeitorBoreal.java</span><pre><code>@Override
+<span class="k">public</span> Leitura ler(String nomeDoArquivo, String conteudo) {
+    Leitura leitura = <span class="k">new</span> Leitura();
+    int numero = 0;
+    <span class="k">for</span> (String linha : conteudo.lines().toList()) {
+        numero++;
+        <span class="k">switch</span> (linha.isEmpty() ? ' ' : linha.charAt(0)) {
+            <span class="k">case</span> '0' -&gt; leitura.cabecalho();
+            <span class="k">case</span> '1' -&gt; {
+                leitura.detalhe(Long.parseLong(linha.substring(21, 34)));     <span class="c">// conta para o trailer</span>
+                Optional&lt;Registro&gt; r = traduzir(linha);
+                <span class="k">if</span> (r.isPresent()) {
+                    leitura.registro(r.get());
+                } else {                                                     <span class="c">// não para o arquivo</span>
+                    leitura.quarentena(<span class="k">new</span> LinhaEmQuarentena(banco(), nomeDoArquivo, numero, linha,
+                            "código " + linha.substring(19, 21) + " sem tradução"));
+                }
+            }
+            <span class="k">case</span> '9' -&gt; leitura.trailer(Integer.parseInt(linha.substring(1, 7)), Long.parseLong(linha.substring(7, 22)));
+            <span class="k">default</span> -&gt; leitura.quarentena(<span class="k">new</span> LinhaEmQuarentena(banco(), nomeDoArquivo, numero, linha, "tipo de linha desconhecido"));
+        }
+    }
+    <span class="k">return</span> leitura;
+}
+
+@Override
+<span class="k">public</span> Optional&lt;Registro&gt; traduzir(String linha) {
+    Registro.Natureza natureza = codigos.get(linha.substring(19, 21));
+    <span class="k">if</span> (natureza == null) {
+        <span class="k">return</span> Optional.empty();
+    }
+    <span class="k">return</span> Optional.of(<span class="k">new</span> Registro(banco(), Long.parseLong(linha.substring(1, 9)), linha.substring(9, 19).trim(),
+            Long.parseLong(linha.substring(21, 34)), natureza));
+}</code></pre></div><div class="codecol"><span class="file-tag">Leitura.java</span><pre><code>/** O arquivo inteiro confere? Um arquivo que não confere não é processado em parte: espera a próxima versão. */
+<span class="k">public</span> Optional&lt;String&gt; problemaNaEstrutura() {
+    <span class="k">if</span> (!temCabecalho) {
+        <span class="k">return</span> Optional.of("sem cabeçalho");
+    }
+    <span class="k">if</span> (quantidadeDeclarada == null) {
+        <span class="k">return</span> Optional.of("sem trailer: o banco ainda está gravando, ou o arquivo foi cortado");
+    }
+    <span class="k">if</span> (quantidadeDeclarada != linhasDeDetalhe) {
+        <span class="k">return</span> Optional.of("o trailer declara " + quantidadeDeclarada + " linhas, o arquivo tem " + linhasDeDetalhe);
+    }
+    <span class="k">if</span> (totalDeclarado != somaDasLinhas) {
+        <span class="k">return</span> Optional.of("o trailer declara " + Console.brl(totalDeclarado) + ", as linhas somam " + Console.brl(somaDasLinhas));
+    }
+    <span class="k">return</span> Optional.empty();
+}</code></pre></div></div>
+  <p>A garantia de verdade: o crédito e a marca do NSU na mesma transação. A mesma linha, vinda de outro arquivo ou de outra varredura, é ignorada. O mesmo NSU com outro valor não é aplicado nem sobrescrito: vai para alguém decidir. Quando o time mapeia um código novo, a quarentena é reprocessada pelo mesmo caminho.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">RegistroDeLancamentos.java</span><pre><code><span class="k">public</span> Efeito aplicar(Registro r) {
+    Registro anterior = aplicados.get(r.chave());
+    <span class="k">if</span> (anterior != null) {
+        <span class="k">if</span> (anterior.equals(r)) {
+            <span class="k">return</span> Efeito.JA_APLICADO;                   <span class="c">// mesma linha, noutro arquivo ou noutra varredura</span>
+        }
+        paraAnalise.add(<span class="k">new</span> Conflito(anterior, r));
+        <span class="k">return</span> Efeito.CONFLITO;                          <span class="c">// mesmo NSU, outro valor: não aplica nada</span>
+    }
+    <span class="c">// numa transação só: o crédito e a marca do NSU (em SQL, uma chave única em banco + nsu)</span>
+    contas.creditar(r.conta(), r.centavos(), r.chave());
+    aplicados.put(r.chave(), r);
+    <span class="k">return</span> Efeito.APLICADO;
+}</code></pre></div><div class="codecol"><span class="file-tag">Importador.java · quarentena</span><pre><code>/** Depois que o time ensina um código novo ao leitor, as linhas guardadas são aplicadas, pelo mesmo NSU. */
+<span class="k">public</span> int reprocessarQuarentena() {
+    int aplicados = 0;
+    <span class="k">for</span> (Iterator&lt;LinhaEmQuarentena&gt; it = quarentena.values().iterator(); it.hasNext(); ) {
+        Optional&lt;Registro&gt; r = leitor.traduzir(it.next().linha());
+        <span class="k">if</span> (r.isPresent()) {
+            <span class="k">if</span> (lancamentos.aplicar(r.get()) == RegistroDeLancamentos.Efeito.APLICADO) {
+                aplicados++;
+            }
+            it.remove();
+        }
+    }
+    <span class="k">return</span> aplicados;
+}</code></pre></div></div>
+  <p class="hint">O simulador da trilha ganhou a caixa postal e os arquivos de retorno: o Boreal no layout posicional, o Aurora em CSV, os dois com cabeçalho e trailer. Os lançamentos do mês do cenário 7 e os incidentes de cada dia são sorteados pela semente.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Arquivo que substitui o estado</h3><p>Se o arquivo é uma foto completa (o saldo de cada conta, a posição do dia), aplicar duas vezes dá o mesmo resultado. O que importa ali é aplicar o mais recente, não deduplicar linha a linha.</p></div><div class="note warn"><h3>Sem identificador estável por linha</h3><p>Tudo depende do NSU ser único e estável entre reenvios. Se o banco não dá um, a chave vira uma combinação de campos (data, conta, valor, documento), e dois lançamentos iguais no mesmo dia passam a ser um problema de verdade, que precisa de acordo com o banco.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Um lançamento que o banco nunca pôs em arquivo nenhum. O pipeline garante que o que chegou entra uma vez; saber o que deveria ter chegado é conciliação, do exemplo 15. E um conflito para análise precisa de dono, ou vira uma fila que ninguém olha.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Créditos em dobro depois de reprocessar um arquivo "na mão", lojas reclamando de crédito que não entrou num dia de instabilidade do SFTP, ou um código novo do banco parando a importação inteira.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Pipes and Filters (exemplo 32 do design-pattern-learning)</td><td>Lá, a importação de pedidos de um marketplace como uma sequência de filtros independentes. Aqui, a mesma forma, com a idempotência no último filtro e o leitor de cada banco trocável.</td></tr>
+    <tr><td>Exactly-once em mensageria (exemplo 14 do system-design-learning)</td><td>A mesma ideia, em lote: a entrega é pelo menos uma vez (reenvio, retificador, reprocessamento), e o "uma vez" é do efeito, pela chave de cada lançamento na transação que o aplica.</td></tr>
+    <tr><td>Webhooks confiáveis (exemplo 13)</td><td>A inbox de lá deduplica pelo id do evento; aqui o arquivo é uma inbox em lote, deduplicada pelo NSU. A diferença é que um arquivo pode estar incompleto, e um evento, não.</td></tr>
+    <tr><td>Idempotência e resultado desconhecido (exemplo 12)</td><td>Para o Boreal, a política no timeout era esperar o arquivo do dia seguinte. É este arquivo que resolve, de vez, o que ficou desconhecido.</td></tr>
+    <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>O leitor de cada banco é uma ACL para layouts, e a quarentena é o mesmo "sem tradução" de lá: guardar o que não se sabe ler, sem parar o resto.</td></tr>
+    <tr><td>Reconciliação (exemplo 15)</td><td>O próximo passo: comparar o que o arquivo diz com o que a plataforma registrou, e achar o que falta dos dois lados.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Arquivo em lote continua sendo o canal principal de muitos bancos, inclusive onde já existe API. Os formatos mudam, mas a estrutura se repete: cabeçalho, detalhes com uma referência por lançamento e um trailer de controle.</p>
+  <div class="cases">
+    <div class="case"><span class="who">CNAB 240 e 400 · Febraban</span><h3>Posicional, com trailer de controle</h3>
+      <p><b>Problema:</b> trocar remessas e retornos de cobrança e pagamentos entre empresas e bancos no Brasil.</p>
+      <p><b>Escolha:</b> registros de largura fixa, com cabeçalho de arquivo e de lote, detalhes e trailers que trazem a quantidade de registros e somatórios. O layout do Boreal é uma simplificação disso.</p>
+      <p><b>Por quê:</b> o trailer deixa quem lê descobrir sozinho que o arquivo veio cortado ou adulterado.</p>
+      <p><b>Trade-off:</b> cada banco publica as suas variações e códigos de ocorrência, e um código novo pode aparecer numa revisão do manual. Daí o leitor por banco e a quarentena.</p></div>
+    <div class="case"><span class="who">ISO 20022 · camt.053 e camt.054</span><h3>Extrato em XML, com referência do banco</h3>
+      <p><b>Problema:</b> padronizar extratos e avisos de débito e crédito entre bancos de vários países.</p>
+      <p><b>Escolha:</b> mensagens XML com um identificador da mensagem no cabeçalho e, em cada lançamento, a referência atribuída pelo banco que mantém a conta.</p>
+      <p><b>Por quê:</b> os dois níveis do exemplo: o id da mensagem pega o reenvio inteiro, e a referência de cada lançamento pega a linha repetida num extrato corrigido.</p>
+      <p><b>Trade-off:</b> verboso, e cada banco preenche os campos opcionais de um jeito. Na prática ainda há um leitor por banco.</p></div>
+    <div class="case"><span class="who">NACHA · arquivos ACH nos EUA</span><h3>Controle por lote e por arquivo</h3>
+      <p><b>Problema:</b> trocar milhões de débitos e créditos por dia entre instituições.</p>
+      <p><b>Escolha:</b> registros de 94 caracteres, com registros de controle por lote e por arquivo (quantidade de entradas, totais e um hash de controle), um número de rastreio por entrada e um modificador para distinguir mais de um arquivo no mesmo dia.</p>
+      <p><b>Por quê:</b> cada nível tem o seu controle, e o arquivo inteiro pode ser recusado antes de qualquer lançamento.</p>
+      <p><b>Trade-off:</b> recusar o arquivo inteiro por um erro de controle atrasa todos os lançamentos dele, e é isso que se quer: um arquivo que não confere não é confiável em parte nenhuma.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se um reenvio passa, se um arquivo pela metade é lido e se um reinício duplica. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Spring Integration SFTP</td><td class="param">filtro accept-once</td><td>não entrega de novo um arquivo já visto</td><td>—</td><td>filtro por nome guardado em memória: um reinício esquece tudo, e um reenvio com outro nome passa</td></tr>
+      <tr><td>Apache Camel file/SFTP</td><td class="param"><code>idempotent</code>, <code>idempotentKey</code></td><td>pula arquivos já consumidos</td><td>chave pelo nome do arquivo</td><td>achar que isso é idempotência do conteúdo: renomeado, passa; reescrito com o mesmo nome, é pulado</td></tr>
+      <tr><td>Camel e afins</td><td class="param"><code>doneFileName</code>, <code>readLock</code></td><td>só lê depois do arquivo de controle (<code>.ok</code>) ou com o arquivo estável</td><td>—</td><td>ler pela idade do arquivo: uma transferência lenta parece pronta</td></tr>
+      <tr><td>Spring Batch</td><td class="param">job parameters, restart</td><td>um job concluído com os mesmos parâmetros não roda de novo; um job que falhou reinicia do último commit</td><td>—</td><td>confundir reinício com idempotência: o chunk em andamento é reescrito, e o writer ainda precisa da chave única</td></tr>
+      <tr><td>Spring Batch</td><td class="param"><code>chunk</code> (commit interval)</td><td>quantas linhas por transação</td><td>—</td><td>chunk grande sem chave única: uma queda no fim do chunk desfaz tudo, e ao reiniciar o writer reaplica sem saber</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>UNIQUE (banco, nsu)</code> + <code>ON CONFLICT</code></td><td>o lançamento entra uma vez, na mesma transação do crédito</td><td>—</td><td>procurar o NSU e depois inserir: dois importadores em paralelo passam pela busca</td></tr>
+      <tr><td>Java</td><td class="param"><code>MessageDigest</code> SHA-256</td><td>impressão digital do conteúdo bruto</td><td>—</td><td>calcular sobre o texto normalizado (fim de linha, encoding): dois arquivos iguais para o banco viram diferentes</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">O leitor no Spring Batch e a chave no banco de dados</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">RetornoBorealJob.java · Spring Batch</span>
+<pre><span class="k">var</span> leitor = <span class="k">new</span> FlatFileItemReaderBuilder&lt;LinhaBoreal&gt;()
+        .name("retornoBoreal")
+        .resource(arquivo)
+        .linesToSkip(1)                          <span class="c">// cabeçalho</span>
+        .fixedLength()
+        .columns(<span class="k">new</span> Range(1, 1), <span class="k">new</span> Range(2, 9), <span class="k">new</span> Range(10, 19),
+                 <span class="k">new</span> Range(20, 21), <span class="k">new</span> Range(22, 34))
+        .names("tipo", "nsu", "conta", "codigo", "centavos")
+        .targetType(LinhaBoreal.<span class="k">class</span>)
+        .build();
+
+<span class="c">// o trailer é conferido num passo antes deste, que recusa o arquivo inteiro</span>
+<span class="hl"><span class="k">return new</span> StepBuilder("aplicar", repo)
+        .&lt;LinhaBoreal, Registro&gt;chunk(100, tx)   <span class="c">// o writer usa ON CONFLICT</span></span>
+        .reader(leitor).processor(tradutor).writer(aplicador)
+        .build();</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">retorno.sql · arquivo e lançamento</span>
+<pre><span class="k">CREATE TABLE</span> arquivo_importado (
+  sha256       CHAR(64)    <span class="k">PRIMARY KEY</span>,
+  banco        VARCHAR(20) <span class="k">NOT NULL</span>,
+  nome         TEXT        <span class="k">NOT NULL</span>,   <span class="c">-- só informativo</span>
+  importado_em <span class="k">TIMESTAMP</span>   <span class="k">NOT NULL</span>
+);
+
+<span class="k">CREATE TABLE</span> lancamento (
+  banco    VARCHAR(20) <span class="k">NOT NULL</span>,
+  nsu      BIGINT      <span class="k">NOT NULL</span>,
+  conta    VARCHAR(20) <span class="k">NOT NULL</span>,
+  centavos BIGINT      <span class="k">NOT NULL</span>,
+<span class="hl">  <span class="k">PRIMARY KEY</span> (banco, nsu)</span>
+);
+
+<span class="c">-- na mesma transação do crédito na conta da loja</span>
+<span class="k">INSERT INTO</span> lancamento <span class="k">VALUES</span> (:banco, :nsu, :conta, :centavos)
+<span class="k">ON CONFLICT</span> (banco, nsu) <span class="k">DO NOTHING</span>;</pre>
+      <p class="hint">Se o <code>INSERT</code> não inseriu nada, o crédito não é feito. Uma segunda consulta compara o valor gravado com o novo: igual é repetição, diferente é conflito para análise.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>"O arquivo de hoje chegou?" é o alarme</h3><p>Um horário limite por banco. Arquivo que não chegou, ou que segue recusado por estrutura, vira alerta antes de a loja perguntar pelo crédito.</p></div>
+    <div class="note"><h3>Guarde o arquivo bruto</h3><p>Exatamente como veio, com o hash. É o que se manda ao banco numa contestação e o que permite reprocessar depois de corrigir um leitor.</p></div>
+    <div class="note"><h3>Quarentena com dono e prazo</h3><p>Cada linha em quarentena é dinheiro parado na conta de alguém. Métrica do valor e da idade, e um responsável por banco que conheça o manual de layout.</p></div>
+    <div class="note"><h3>Reprocessar é seguro, e deve ser fácil</h3><p>Com a chave por NSU, reler um arquivo inteiro não credita nada duas vezes. Um botão de reprocessar substitui o script que alguém roda "com cuidado".</p></div>
+    <div class="note"><h3>Leia o manual de cada banco</h3><p>Códigos de ocorrência, se o retificador é cumulativo ou só traz as diferenças, como o banco sinaliza que terminou de gravar. Cada resposta muda um filtro.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Por que não deduplicar pelo nome do arquivo?</summary><p>Porque o nome não descreve o conteúdo. O mesmo conteúdo chega com outro nome num reenvio, e o mesmo nome pode ter conteúdos diferentes, como um arquivo lido enquanto ainda era gravado e depois completado.</p></details>
+    <details><summary>Para que serve o trailer?</summary><p>Para quem lê conferir sozinho que recebeu o arquivo inteiro: quantidade de linhas e soma dos valores. Sem trailer, ou com trailer que não confere, o arquivo não é confiável em parte nenhuma.</p></details>
+    <details><summary>Se já tenho o hash do arquivo, para que a chave por lançamento?</summary><p>O hash pega o reenvio idêntico. Um retificador tem conteúdo novo e linhas velhas; um reprocessamento depois de uma queda tem o mesmo hash, mas o arquivo nunca chegou a ser marcado. A chave por lançamento cobre os dois.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O processo caiu no meio do arquivo. O que garante que reiniciar não duplica?</summary><p>O crédito e a marca do NSU na mesma transação. Ou os dois foram gravados, ou nenhum. Ao reiniciar, as linhas marcadas são puladas e as outras são aplicadas. O arquivo só é marcado no fim, e por isso é relido.</p></details>
+    <details><summary>Uma linha não pode ser lida. Para tudo ou segue?</summary><p>Depende do que falhou. Se o arquivo não confere com o trailer, para tudo: não dá para confiar em parte dele. Se o arquivo confere e só uma linha tem um código desconhecido, ela vai para a quarentena e as outras seguem.</p></details>
+    <details><summary>O mesmo NSU aparece com outro valor. O que fazer?</summary><p>Nem aplicar de novo, nem sobrescrever o que foi aplicado. É uma contradição do banco ou um erro de leitura, e alguém precisa olhar. Até lá, o valor aplicado continua e a diferença fica registrada para análise.</p></details>
+    <details><summary>Como saber que o banco terminou de gravar?</summary><p>O melhor é o banco dizer: gravar com nome temporário e renomear no fim, ou deixar um arquivo de controle. Sem isso, o trailer é a última defesa: arquivo sem trailer ainda não terminou.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>As lojas receberam crédito em dobro na terça. Por onde começar?</summary>
+      <p>Pelos arquivos de terça na caixa postal e pelo log da importação: dois nomes com o mesmo conteúdo indicam reenvio; um retificador indica linhas repetidas; um erro no meio seguido de nova tentativa indica reprocessamento parcial.</p>
+      <p class="fu"><b>Follow-up:</b> "E como desfazer?" Pelo NSU no histórico de cada crédito: os que aparecem mais de uma vez são estornados, um por um, com a referência do original.</p>
+      <p class="pit"><b>Erro comum:</b> estornar pela diferença de saldo da loja, sem saber quais lançamentos repetiram.</p></details>
+    <details><summary>O banco mudou o layout sem avisar. Como a plataforma percebe?</summary>
+      <p>Código novo cai na quarentena, e a métrica de valor em quarentena sobe. Campo deslocado quebra o trailer, e o arquivo inteiro é recusado com alerta. Nos dois casos, nada é creditado errado.</p>
+      <p class="fu"><b>Follow-up:</b> "E um campo que muda de significado sem mudar de formato?" Esse nenhum filtro pega. Só a conciliação com outra fonte, como o exemplo 15.</p>
+      <p class="pit"><b>Erro comum:</b> tratar código desconhecido como crédito "para não travar".</p></details>
+    <details><summary>Dois servidores importam a mesma caixa postal. O que muda?</summary>
+      <p>A chave única no banco de dados continua garantindo uma aplicação por lançamento, porque o segundo <code>INSERT</code> falha. O que muda é o desperdício: os dois leem tudo. Um lock por arquivo ou uma fila de arquivos evita o trabalho dobrado.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a checagem do NSU estivesse só em memória?" Aí os dois aplicariam. A garantia tem que estar onde a transação está.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no lock do arquivo como garantia de idempotência.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 7 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=14
+./mvnw -q compile exec:java -Dexec.args=return-files</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/returnfiles/ArquivosDeRetornoDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=14</code>.</p>
+  <p class="hint">Cenários: os dois layouts, o reenvio com outro nome, o retificador cumulativo, o arquivo lido pela metade, o código novo, a queda no meio e um mês de arquivos com os incidentes sorteados pela semente. Saída real da demo:</p>
+  <pre class="where">========================================================
+1. Dois bancos, dois layouts, um só modelo de lançamento
+========================================================
+
+── RET_BOREAL_20260302.txt ─────────────────────────────────────
+  │ 0BOREAL    RETORNO20260302
+  │ 100001001loja-1    060000000081300
+  │ 100001002loja-4    090000000064330
+  │ 100001003loja-1    060000000018840
+  │ 9000003000000000164470
+  → Boreal NSU 1001  loja-1  CREDITO   R$ 813,00
+  → Boreal NSU 1002  loja-4  DEVOLUCAO R$ 643,30
+  → Boreal NSU 1003  loja-1  CREDITO   R$ 188,40
+
+── RET_AURORA_20260302.txt ─────────────────────────────────────
+  │ H;AURORA;2026-03-02
+  │ D;1001;loja-3;CRED;807.20
+  │ D;1002;loja-2;CRED;276.70
+  │ D;1003;loja-4;CRED;440.90
+  │ T;3;1524.80
+  → Aurora NSU 1001  loja-3  CREDITO   R$ 807,20
+  → Aurora NSU 1002  loja-2  CREDITO   R$ 276,70
+  → Aurora NSU 1003  loja-4  CREDITO   R$ 440,90
+
+  Cada banco tem o seu leitor. Dali em diante, o pipeline só vê registros, e o NSU é único por banco.
+
+==========================================================
+2. Reenvio com outro nome: o nome não identifica o arquivo
+==========================================================
+  08:00  chega RET_BOREAL_20260302.txt: 8 lançamentos, R$ 2.720,40
+         antes:  RET_BOREAL_20260302.txt: 8 linhas creditadas
+         depois: RET_BOREAL_20260302.txt: 8 aplicados
+  12:00  próxima varredura
+         nada novo nas duas versões
+  14:00  o banco reenvia o mesmo conteúdo com outro nome
+         antes:  RET_BOREAL_20260302_REENVIO.txt: 8 linhas creditadas
+         depois: RET_BOREAL_20260302_REENVIO.txt: repetido (mesmo conteúdo de um arquivo já importado)
+
+  esperado nas contas das lojas: R$ 2.720,40
+  antes:  creditado R$ 5.440,80   a mais R$ 2.720,40   faltando R$ 0,00
+  depois: creditado R$ 2.720,40   a mais R$ 0,00       faltando R$ 0,00
+  O hash do conteúdo pega o reenvio sem abrir o arquivo; o nome, não.
+
+===============================================================================
+3. Retificador cumulativo: as linhas de antes, duas novas e uma com outro valor
+===============================================================================
+  08:00  chega RET_BOREAL_20260302.txt: 8 lançamentos, R$ 2.720,40
+         antes:  RET_BOREAL_20260302.txt: 8 linhas creditadas
+         depois: RET_BOREAL_20260302.txt: 8 aplicados
+  12:00  próxima varredura
+         nada novo nas duas versões
+  18:00  chega um retificador: as 8 linhas, 2 atrasadas, e o NSU 1007 com R$ 755,00 em vez de R$ 75,50
+         antes:  RET_BOREAL_20260302_RETIFICADOR.txt: 10 linhas creditadas
+         depois: RET_BOREAL_20260302_RETIFICADOR.txt: 2 aplicados, 7 já aplicados, 1 conflito para análise
+
+  esperado nas contas das lojas: R$ 3.195,00
+  antes:  creditado R$ 6.594,90   a mais R$ 3.399,90   faltando R$ 0,00
+  depois: creditado R$ 3.195,00   a mais R$ 0,00       faltando R$ 0,00
+  depois: 1 conflito para análise, sem crédito até alguém decidir; por exemplo NSU 1007: R$ 75,50 aplicado, R$ 755,00 no retificador
+  O hash não ajuda (o conteúdo mudou). Quem separa o novo do repetido é o NSU de cada linha.
+
+================================================================
+4. Arquivo cortado: a plataforma lê enquanto o banco ainda grava
+================================================================
+  07:58  a plataforma lista a caixa enquanto o banco grava: RET_BOREAL_20260302.txt com 4 de 8 linhas, sem trailer
+         antes:  RET_BOREAL_20260302.txt: 4 linhas creditadas
+         depois: RET_BOREAL_20260302.txt: recusado (sem trailer: o banco ainda está gravando, ou o arquivo foi cortado)
+  08:00  chega RET_BOREAL_20260302.txt: 8 lançamentos, R$ 2.720,40
+         antes:  nada novo: todos os nomes na caixa já foram importados
+         depois: RET_BOREAL_20260302.txt: 8 aplicados
+  12:00  próxima varredura
+         nada novo nas duas versões
+
+  esperado nas contas das lojas: R$ 2.720,40
+  antes:  creditado R$ 1.759,90   a mais R$ 0,00       faltando R$ 960,50
+  depois: creditado R$ 2.720,40   a mais R$ 0,00       faltando R$ 0,00
+  Sem trailer, o arquivo não está completo: o depois recusa e lê a versão inteira na varredura seguinte.
+
+=======================================================
+5. Código novo: o banco passou a mandar o 17 sem avisar
+=======================================================
+  08:00  chega RET_BOREAL_20260302.txt: 8 lançamentos, R$ 2.720,40
+         antes:  RET_BOREAL_20260302.txt: erro (código desconhecido: 17) depois de 3 linhas creditadas; tenta de novo na próxima varredura
+         depois: RET_BOREAL_20260302.txt: 7 aplicados, 1 em quarentena
+  12:00  próxima varredura
+         antes:  RET_BOREAL_20260302.txt: erro (código desconhecido: 17) depois de 3 linhas creditadas; tenta de novo na próxima varredura
+  18:30  o time descobre que 17 é crédito agendado e corrige as duas versões
+         depois: reprocessa a quarentena (linha 5 de RET_BOREAL_20260302.txt, código 17 sem tradução) → 1 aplicada
+         antes:  RET_BOREAL_20260302.txt: 8 linhas creditadas
+
+  esperado nas contas das lojas: R$ 2.720,40
+  antes:  creditado R$ 3.840,20   a mais R$ 1.119,80   faltando R$ 0,00
+  depois: creditado R$ 2.720,40   a mais R$ 0,00       faltando R$ 0,00
+  Uma linha que ninguém sabe ler vai para a quarentena; as outras não ficam esperando por ela.
+
+================================================
+6. Queda no meio: o processo morre no 6º crédito
+================================================
+  08:00  chega RET_BOREAL_20260302.txt: 8 lançamentos, R$ 2.720,40
+         (o processo vai cair no 6º crédito, nas duas versões)
+         antes:  o processo caiu no meio do arquivo
+         depois: o processo caiu no meio do arquivo
+  12:00  próxima varredura, com o processo reiniciado
+         antes:  RET_BOREAL_20260302.txt: 8 linhas creditadas
+         depois: RET_BOREAL_20260302.txt: 3 aplicados, 5 já aplicados
+
+  esperado nas contas das lojas: R$ 2.720,40
+  antes:  creditado R$ 4.525,30   a mais R$ 1.804,90   faltando R$ 0,00
+  depois: creditado R$ 2.720,40   a mais R$ 0,00       faltando R$ 0,00
+  Cada linha é uma transação com a marca do NSU: depois de reiniciar, o que já foi aplicado é pulado.
+
+============================================================================
+7. Um mês de arquivos do Boreal, com os incidentes sorteados pela semente 14
+============================================================================
+  20 dias úteis, 202 lançamentos
+  incidentes: 6 reenvios, 4 retificadores, 2 arquivos lidos pela metade, 2 com código novo, 1 queda
+
+  esperado nas contas das lojas: R$ 103.321,40
+  antes:  creditado R$ 172.035,50 a mais R$ 71.729,90  faltando R$ 3.015,80
+  depois: creditado R$ 103.321,40 a mais R$ 0,00       faltando R$ 0,00
+  depois: 4 conflitos para análise, sem crédito até alguém decidir; por exemplo NSU 1014: R$ 477,10 aplicado, R$ 4.771,00 no retificador
+  Sem semente nova, a mesma execução se repete: é o que o exemplo 18 vai usar para testar o pipeline.</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const brl = c => "R$ " + (c / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const lanc = ([nsu, conta, valor, cod]) => ({ nsu, conta, valor, cod });
+  const DO_DIA = [[1001, "loja-1", 12000, "06"], [1002, "loja-2", 35000, "06"], [1003, "loja-1", 8990, "06"], [1004, "loja-3", 120000, "06"],
+                  [1005, "loja-2", 4500, "09"], [1006, "loja-4", 61000, "06"], [1007, "loja-3", 7550, "06"], [1008, "loja-1", 23000, "06"]].map(lanc);
+  const ATRASADOS = [[1009, "loja-4", 41000, "06"], [1010, "loja-2", 6460, "06"]].map(lanc);
+  const NOME = "RET_0302.txt", QUEDA = 6, CAIU = {};
+  const inc = { truncado: false, codigo: false, queda: false, reenvio: false, retificador: false };
+  const soma = ls => ls.reduce((s, l) => s + l.valor, 0);
+  const arquivo = (nome, linhas, trailer = true) => ({ nome, linhas, trailer, conteudo: JSON.stringify([linhas, trailer]) });
+  const contas = () => ({ total: 0, vezes: new Map(), queda: 0 });
+  function creditar(c, valor, nsu) {
+    if (c.queda > 0 && --c.queda === 0) throw CAIU;
+    c.total += valor; c.vezes.set(nsu, (c.vezes.get(nsu) || 0) + 1);
+  }
+
+  function rodar() {
+    const caixa = new Map(), esperado = new Map();
+    const A = { c: contas(), importados: new Set(), codigos: new Set(["06", "09"]), log: [] };
+    const D = { c: contas(), tratados: new Map(), importados: new Set(), aplicados: new Map(), quarentena: new Map(),
+                conflitos: [], codigos: { "06": "CREDITO", "09": "DEVOLUCAO" }, log: [] };
+    const ev = t => { A.log.push(t); D.log.push(t); };
+
+    // Antes: pelo nome, linha a linha, marca só no fim.
+    function varrerAntes() {
+      const out = [];
+      for (const f of caixa.values()) {
+        if (A.importados.has(f.nome)) continue;
+        let n = 0;
+        try {
+          for (const l of f.linhas) {
+            if (!A.codigos.has(l.cod)) throw { erro: "código desconhecido: " + l.cod };
+            creditar(A.c, l.valor, l.nsu); n++;
+          }
+          A.importados.add(f.nome); out.push(f.nome + ": " + n + " linhas creditadas");
+        } catch (e) {
+          if (e === CAIU) throw e;
+          out.push(f.nome + ": erro (" + e.erro + ") depois de " + n + " linhas creditadas; tenta de novo na próxima varredura");
+        }
+      }
+      return out;
+    }
+
+    // Depois: já visto → leitor → estrutura → aplicar por NSU.
+    function aplicar(r) {
+      const ant = D.aplicados.get(r.nsu);
+      if (ant) {
+        if (ant.conta === r.conta && ant.valor === r.valor && ant.nat === r.nat) return "JA";
+        D.conflitos.push([ant, r]); return "CONFLITO";
+      }
+      creditar(D.c, r.valor, r.nsu); D.aplicados.set(r.nsu, r); return "APLICADO";
+    }
+    function importar(f) {
+      if (D.importados.has(f.conteudo)) return { s: "REPETIDO", t: f.nome + ": repetido (mesmo conteúdo de um arquivo já importado)" };
+      if (!f.trailer) return { s: "RECUSADO", t: f.nome + ": recusado (sem trailer: o banco ainda está gravando, ou o arquivo foi cortado)" };
+      const regs = [], qs = [];
+      f.linhas.forEach((l, i) => {
+        const nat = D.codigos[l.cod];
+        if (nat) regs.push({ nsu: l.nsu, conta: l.conta, valor: l.valor, nat });
+        else qs.push({ chave: [l.nsu, l.conta, l.cod, l.valor].join("|"), l, numero: i + 2, arquivo: f.nome });
+      });
+      const k = { APLICADO: 0, JA: 0, CONFLITO: 0 };
+      regs.forEach(r => k[aplicar(r)]++);
+      qs.forEach(q => { if (!D.quarentena.has(q.chave)) D.quarentena.set(q.chave, q); });
+      D.importados.add(f.conteudo);
+      let t = f.nome + ": " + k.APLICADO + " aplicados";
+      if (k.JA) t += ", " + k.JA + " já aplicados";
+      if (k.CONFLITO) t += ", " + k.CONFLITO + (k.CONFLITO === 1 ? " conflito" : " conflitos") + " para análise";
+      if (qs.length) t += ", " + qs.length + " em quarentena";
+      return { s: "IMPORTADO", t };
+    }
+    function varrerDepois() {
+      const out = [];
+      for (const f of caixa.values()) {
+        if (D.tratados.get(f.nome) === f.conteudo) continue;
+        const r = importar(f);
+        if (r.s !== "RECUSADO") D.tratados.set(f.nome, f.conteudo);
+        out.push(r.t);
+      }
+      return out;
+    }
+    function reprocessar() {
+      let n = 0;
+      for (const [chave, q] of [...D.quarentena]) {
+        const nat = D.codigos[q.l.cod];
+        if (!nat) continue;
+        if (aplicar({ nsu: q.l.nsu, conta: q.l.conta, valor: q.l.valor, nat }) === "APLICADO") n++;
+        D.quarentena.delete(chave);
+      }
+      return n;
+    }
+    function varrer() {
+      let a, d;
+      try { a = varrerAntes(); } catch (e) { if (e !== CAIU) throw e; a = ["o processo caiu no meio do arquivo"]; }
+      try { d = varrerDepois(); } catch (e) { if (e !== CAIU) throw e; d = ["o processo caiu no meio do arquivo"]; }
+      A.log.push(...(a.length ? a : ["nada novo: todos os nomes já foram importados"]).map(x => "       " + x));
+      D.log.push(...(d.length ? d : ["nada novo"]).map(x => "       " + x));
+    }
+
+    // O roteiro do dia, o mesmo da demo.
+    const doArquivo = DO_DIA.map(l => ({ ...l }));
+    if (inc.codigo) doArquivo[3] = { ...doArquivo[3], cod: "17" };
+    DO_DIA.forEach(l => esperado.set(l.nsu, l.valor));
+    const completo = arquivo(NOME, doArquivo);
+    if (inc.truncado) {
+      caixa.set(NOME, arquivo(NOME, doArquivo.slice(0, 4), false));
+      ev("07:58  lista a caixa com o banco gravando: 4 de 8 linhas"); varrer();
+    }
+    caixa.set(NOME, completo);
+    ev("08:00  chega " + NOME + ": 8 lançamentos, " + brl(soma(doArquivo)));
+    if (inc.queda) { A.c.queda = QUEDA; D.c.queda = QUEDA; ev("       (o processo vai cair no 6º crédito)"); }
+    varrer();
+    ev("12:00  próxima varredura" + (inc.queda ? ", com o processo reiniciado" : "")); varrer();
+    if (inc.reenvio) {
+      const n = NOME.replace(".txt", "_REENVIO.txt");
+      caixa.set(n, { ...completo, nome: n });
+      ev("14:00  o banco reenvia o mesmo conteúdo, com outro nome"); varrer();
+    }
+    if (inc.retificador) {
+      const cum = doArquivo.map(l => ({ ...l }));
+      cum[6] = { ...cum[6], valor: cum[6].valor * 10 };
+      cum.push(...ATRASADOS.map(l => ({ ...l })));
+      ATRASADOS.forEach(l => esperado.set(l.nsu, l.valor));
+      const n = NOME.replace(".txt", "_RETIFICADOR.txt");
+      caixa.set(n, arquivo(n, cum));
+      ev("18:00  retificador: as 8 linhas, 2 atrasadas e o NSU 1007\n       com R$ 755,00 em vez de R$ 75,50"); varrer();
+    }
+    if (inc.codigo) {
+      const guardadas = [...D.quarentena.values()];
+      A.codigos.add("17"); D.codigos["17"] = "CREDITO";
+      ev("18:30  o time mapeia o 17 (crédito agendado) nas duas versões");
+      const r = reprocessar();
+      D.log.push("       reprocessa a quarentena (" + guardadas.map(q => "linha " + q.numero + ", código 17 sem tradução").join("; ") + ") → " + r + (r === 1 ? " aplicada" : " aplicadas"));
+      varrer();
+    }
+
+    const total = [...esperado.values()].reduce((s, v) => s + v, 0);
+    const placar = c => {
+      let falta = 0;
+      for (const [nsu, v] of esperado) if (!c.vezes.get(nsu)) falta += v;
+      return { total: c.total, falta, mais: c.total - (total - falta) };
+    };
+    return { A, D, esperado: total, pa: placar(A.c), pd: placar(D.c) };
+  }
+
+  function render() {
+    document.querySelectorAll("[data-i]").forEach(b => { if (b.dataset.i in inc) b.setAttribute("aria-pressed", inc[b.dataset.i]); });
+    const r = rodar();
+    $("b-big").textContent = "creditado: " + brl(r.pa.total);
+    $("a-big").textContent = "creditado: " + brl(r.pd.total);
+    $("b-mais").textContent = brl(r.pa.mais); $("b-falta").textContent = brl(r.pa.falta);
+    $("a-mais").textContent = brl(r.pd.mais); $("a-falta").textContent = brl(r.pd.falta);
+    $("a-an").textContent = r.D.conflitos.length ? r.D.conflitos.map(([a, n]) => "NSU " + a.nsu + ": " + brl(a.valor) + " aplicado, " + brl(n.valor) + " no retificador").join("; ") : "nada";
+    $("b-log").textContent = r.A.log.join("\n");
+    $("a-log").textContent = r.D.log.join("\n");
+    const v = $("verdict");
+    let cls = "ok", txt = "✓ Sem incidentes, as duas versões creditam " + brl(r.esperado) + ". Ligue um incidente.";
+    if (r.pa.mais || r.pa.falta) {
+      cls = "bad";
+      txt = "💥 Antes: " + brl(r.pa.mais) + " a mais e " + brl(r.pa.falta) + " faltando, para " + brl(r.esperado) + " esperados. Depois: " +
+            brl(r.pd.total) + (r.pd.mais || r.pd.falta ? "." : ", exatamente o esperado.");
+    }
+    v.className = "verdict " + cls; v.textContent = txt;
+  }
+
+  document.querySelectorAll("[data-i]").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.i === "limpar") Object.keys(inc).forEach(k => inc[k] = false); else inc[b.dataset.i] = !inc[b.dataset.i];
+    render();
+  }));
+  render();
+})();
+
+</script>
+</html>

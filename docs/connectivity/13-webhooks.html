@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Webhooks confiáveis: entrada e saída · Conectividade bancária</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+.state-big { font: 600 1.15rem var(--font-mono); margin: 4px 0 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0 0 10px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+</style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html" aria-current="page">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+  </nav>
+  <span class="eyebrow">Conectividade bancária · 13</span>
+  <h1>Webhooks confiáveis: entrada e saída</h1>
+  <p class="lede">A plataforma está no meio de dois webhooks. O banco notifica a plataforma, e a plataforma avisa as lojas. Nos dois sentidos, a entrega é "pelo menos uma vez": chega repetida, atrasada ou nem chega. Na entrada, a defesa é verificar a assinatura, guardar o evento numa inbox e responder na hora. Na saída, é assinar, repetir com espera crescente e guardar o que não foi entregue.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">O que o banco manda, e o que cada versão faz com isso</h2>
+  <p class="hint">Cada clique é uma requisição chegando ao endpoint da plataforma. Deixe a loja fora do ar e mande um crédito: no antes, o endpoint demora, o banco reenvia, e cada reenvio credita de novo. Depois tente a notificação duplicada, a requisição capturada e reenviada e a forjada.</p>
+  <div class="sim" id="sim">
+<div class="toolbar">
+  <div><span class="group-label">Endpoint da loja</span>
+    <div class="seg">
+      <button data-loja="no-ar" aria-pressed="true">No ar</button>
+      <button data-loja="fora" aria-pressed="false">Fora do ar (não responde)</button>
+    </div></div>
+</div>
+<div class="toolbar">
+  <div><span class="group-label">Chega ao endpoint da plataforma</span>
+    <div class="seg">
+      <button data-r="novo">Banco notifica crédito de R$ 120</button>
+      <button data-r="dup">Banco manda a mesma de novo</button>
+      <button data-r="replay">Requisição capturada, reenviada 1 dia depois</button>
+      <button data-r="forjada">Requisição forjada de R$ 9.999</button>
+    </div></div>
+  <div><span class="group-label">Tempo</span>
+    <div class="seg">
+      <button data-r="tempo">Passar 5 minutos</button>
+      <button data-r="reset">Recomeçar</button>
+    </div></div>
+</div>
+<div class="board">
+  <div class="card"><h3>Antes: tudo dentro da requisição</h3>
+    <p class="state-big" id="b-big"></p>
+    <dl class="kv"><dt>créditos legítimos</dt><dd id="b-esp"></dd><dt>avisos à loja</dt><dd id="b-av"></dd></dl>
+    <pre class="log" id="b-log"></pre></div>
+  <div class="card"><h3>Depois: assinatura, inbox e fila de entregas</h3>
+    <p class="state-big" id="a-big"></p>
+    <dl class="kv"><dt>inbox</dt><dd id="a-in"></dd><dt>avisos à loja</dt><dd id="a-av"></dd></dl>
+    <pre class="log" id="a-log"></pre></div>
+</div>
+<div class="verdict" id="verdict" style="margin-top:12px"></div>
+</div>
+</section>
+
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="pb-h">Antes: o endpoint confia em quem chama e faz tudo antes de responder</h2>
+  <p>O endpoint que recebe as notificações do banco não verifica a assinatura, porque "o firewall só deixa passar o IP do banco". Ele credita a conta e avisa a loja dentro da própria requisição, e só então responde. Três problemas saem daí:</p>
+  <ul>
+    <li><b>Acoplamento de tempo.</b> O banco espera alguns segundos pela resposta. Se a loja demora, o endpoint passa do limite, o banco considera que falhou e manda de novo. Cada reenvio credita outra vez.</li>
+    <li><b>Repetição.</b> Mesmo quando tudo dá certo, o banco às vezes manda a mesma notificação duas vezes. Sem deduplicação, cada cópia credita.</li>
+    <li><b>Autenticidade.</b> Sem assinatura, qualquer requisição que chegue ao endpoint, inclusive uma capturada e reenviada depois, vira crédito.</li>
+  </ul>
+  <p>Do lado da saída, o aviso à loja tenta três vezes seguidas, sem intervalo, e depois descarta o evento. Uma loja fora do ar por um minuto perde o aviso para sempre.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">ANTES · EndpointIngenuo.java</span><pre><code>@Override
+<span class="k">public</span> RespostaHttp receber(RequisicaoHttp r) {
+    <span class="c">// sem verificar a assinatura: "o firewall só deixa passar o IP do banco"</span>
+    Credito c = Credito.ler(r.corpo());
+    contas.creditar(c.conta(), c.centavos());          <span class="c">// o efeito acontece aqui, a cada requisição</span>
+    Duration gasto = aviso.avisar(c);                  <span class="c">// e a loja é avisada antes de responder ao banco</span>
+    <span class="k">return</span> <span class="k">new</span> RespostaHttp(200, Duration.ofSeconds(1).plus(gasto));
+}</code></pre></div><div class="codecol"><span class="file-tag">ANTES · AvisoIngenuo.java</span><pre><code>/** Três tentativas seguidas, sem intervalo. Se nenhuma der certo, o aviso é descartado. Devolve o tempo gasto. */
+<span class="k">public</span> Duration avisar(Credito c) {
+    Duration gasto = Duration.ZERO;
+    <span class="k">for</span> (int tentativa = 1; tentativa &lt;= 3; tentativa++) {
+        RespostaHttp r = lojas.get(c.conta()).receber(<span class="k">new</span> RequisicaoHttp(Map.of("X-Evento", c.id()), c.corpo()));
+        gasto = gasto.plus(r.demora());
+        <span class="k">if</span> (r.sucesso()) <span class="k">return</span> gasto;
+    }
+    descartados++;                         <span class="c">// só um log: ninguém vai reenviar</span>
+    <span class="k">return</span> gasto;
+}</code></pre></div></div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="st-h">Responder rápido, processar uma vez, entregar com paciência</h2>
+  <figure><div class="diagram">
+<svg viewBox="0 0 780 330" role="img" aria-label="O banco chama o endpoint, que verifica a assinatura, guarda na inbox e responde 200. O processador aplica o crédito e agenda o aviso numa transação. A fila de entregas avisa as lojas com backoff e manda para a fila de mortas o que não conseguiu.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
+  <text x="20" y="22" class="t-accent">DENTRO DA REQUISIÇÃO DO BANCO · MILISSEGUNDOS</text>
+  <rect x="20" y="40" width="110" height="70" rx="12" class="box-soft"/>
+  <text x="75" y="66" text-anchor="middle" class="t-title">Banco</text><text x="75" y="84" text-anchor="middle" class="t-small">pelo menos</text><text x="75" y="98" text-anchor="middle" class="t-small">uma vez</text>
+  <rect x="175" y="34" width="190" height="82" rx="14" class="box-accent"/>
+  <text x="270" y="56" text-anchor="middle" class="t-title">Endpoint</text>
+  <text x="270" y="74" text-anchor="middle" class="t-small">1. assinatura e janela</text><text x="270" y="89" text-anchor="middle" class="t-small">2. guarda na inbox</text><text x="270" y="104" text-anchor="middle" class="t-small">3. responde 200</text>
+  <rect x="410" y="40" width="130" height="70" rx="12" class="box-ok"/>
+  <text x="475" y="68" text-anchor="middle" class="t-title">Inbox</text><text x="475" y="88" text-anchor="middle" class="t-small">id do evento único</text>
+  <path d="M130 75 H173" class="edge" marker-end="url(#ar)"/>
+  <path d="M365 75 H408" class="edge" marker-end="url(#ar)"/>
+  <path d="M173 100 H130" class="edge-dash" marker-end="url(#ar)"/><text x="152" y="128" text-anchor="middle" class="t-small">200 / 401</text>
+
+  <text x="20" y="170" class="t-accent">DEPOIS, NO RITMO DE CADA UM</text>
+  <rect x="410" y="185" width="150" height="90" rx="14" class="box-accent"/>
+  <text x="485" y="212" text-anchor="middle" class="t-title">Processador</text>
+  <text x="485" y="232" text-anchor="middle" class="t-small">numa transação: crédito,</text><text x="485" y="248" text-anchor="middle" class="t-small">aviso agendado (outbox)</text><text x="485" y="264" text-anchor="middle" class="t-small">e marca de processado</text>
+  <rect x="175" y="185" width="190" height="90" rx="14" class="box-accent"/>
+  <text x="270" y="212" text-anchor="middle" class="t-title">Fila de entregas</text>
+  <text x="270" y="232" text-anchor="middle" class="t-small">assinada com o segredo da loja</text><text x="270" y="248" text-anchor="middle" class="t-small">backoff com jitter, 6 tentativas</text><text x="270" y="264" text-anchor="middle" class="t-small">cada entrega independente</text>
+  <rect x="20" y="185" width="110" height="56" rx="12" class="box-soft"/>
+  <text x="75" y="210" text-anchor="middle" class="t-title">Lojas</text><text x="75" y="228" text-anchor="middle" class="t-small">deduplicam pelo id</text>
+  <rect x="20" y="255" width="110" height="46" rx="12" class="box-bad"/>
+  <text x="75" y="283" text-anchor="middle" class="t-title">Mortas</text>
+  <path d="M475 110 V183" class="edge" marker-end="url(#ar)"/>
+  <path d="M410 230 H367" class="edge" marker-end="url(#ar)"/>
+  <path d="M175 213 H132" class="edge" marker-end="url(#ar)"/>
+  <path d="M175 265 H132" class="edge-dash" marker-end="url(#ar)"/><text x="153" y="292" text-anchor="middle" class="t-small">desistiu</text>
+  <text x="590" y="225" class="t-small">a loja lenta</text><text x="590" y="241" class="t-small">atrasa só o</text><text x="590" y="257" class="t-small">próprio aviso</text>
+</svg>
+</div><figcaption>A requisição do banco termina na inbox. Tudo o que pode demorar, como creditar, avisar a loja ou esperar a loja voltar, acontece depois, fora dela. O processador grava o aviso para a loja na mesma transação do crédito, que é o padrão Outbox do exemplo 42 do design-pattern-learning.</figcaption></figure>
+</section>
+
+<section aria-labelledby="af-h">
+  <span class="eyebrow">Depois</span>
+  <h2 id="af-h">Depois: verificar, guardar, responder; e entregar sem pressa</h2>
+  <p>A assinatura cobre o timestamp e o corpo. Assim um corpo alterado não confere, e uma requisição legítima capturada não serve depois da janela de 5 minutos. A comparação é em tempo constante, para não revelar quantos bytes conferem. Durante uma rotação, a plataforma aceita os dois segredos, o novo e o antigo, até o banco terminar a troca.</p>
+  <div class="codecol"><span class="file-tag">Assinatura.java</span><pre><code><span class="k">public</span> <span class="k">boolean</span> valida(RequisicaoHttp r, Instant agora) {
+    Map&lt;String, String&gt; partes = partes(r.cabecalho("X-Assinatura"));
+    long t;
+    byte[] recebida;
+    <span class="k">try</span> {
+        t = Long.parseLong(partes.get("t"));
+        recebida = HexFormat.of().parseHex(partes.get("v1"));
+    } <span class="k">catch</span> (RuntimeException e) {
+        <span class="k">return</span> false;                                       <span class="c">// cabeçalho ausente ou malformado</span>
+    }
+    <span class="k">if</span> (Math.abs(agora.getEpochSecond() - t) &gt; TOLERANCIA.toSeconds()) {
+        <span class="k">return</span> false;                                       <span class="c">// fora da janela: pode ser uma requisição antiga reenviada</span>
+    }
+    <span class="k">for</span> (String segredo : segredos) {
+        byte[] esperada = hmac(segredo, t + "." + r.corpo());
+        <span class="k">if</span> (MessageDigest.isEqual(esperada, recebida)) {    <span class="c">// comparação em tempo constante</span>
+            <span class="k">return</span> true;
+        }
+    }
+    <span class="k">return</span> false;
+}</code></pre></div>
+  <p>O endpoint não processa nada. Ele guarda o evento na inbox pelo id que vem no corpo assinado e responde 200, inclusive quando o evento já estava lá: responder erro a uma repetição faria o banco continuar reenviando. O processador lê a inbox, e o crédito, o aviso agendado e a marca de processado vão para a mesma transação.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">EndpointSeguro.java</span><pre><code>@Override
+<span class="k">public</span> RespostaHttp receber(RequisicaoHttp r) {
+    <span class="k">if</span> (!assinatura.valida(r, relogio.agora())) {
+        recusadas++;
+        <span class="k">return</span> <span class="k">new</span> RespostaHttp(401, RAPIDO);
+    }
+    String id = Credito.ler(r.corpo()).id();           <span class="c">// o id do corpo assinado, não de um cabeçalho que ninguém assinou</span>
+    inbox.guardar(id, r.corpo(), relogio.agora());     <span class="c">// repetido: já está guardado, nada muda</span>
+    <span class="k">return</span> <span class="k">new</span> RespostaHttp(200, RAPIDO);              <span class="c">// 200 também na repetição, para o banco parar de reenviar</span>
+}</code></pre></div><div class="codecol"><span class="file-tag">ProcessadorDaInbox.java</span><pre><code><span class="k">public</span> int processarPendentes() {
+    int processados = 0;
+    <span class="k">for</span> (Inbox.Entrada e : inbox.pendentes()) {
+        Credito c = Credito.ler(e.corpo());
+        <span class="c">// numa transação só: o crédito, o aviso agendado para a loja (outbox) e a marca de processada</span>
+        contas.creditar(c.conta(), c.centavos());
+        entregas.agendar(c.conta(), c.id(), c.corpo());
+        inbox.marcarProcessada(e.idEvento());
+        processados++;
+    }
+    <span class="k">return</span> processados;
+}</code></pre></div></div>
+  <p>A fila de entregas trata cada aviso de forma independente. Uma falha agenda a próxima tentativa com espera que dobra (30 s, 1 min, 2 min...), com metade sorteada para que muitas lojas voltando ao mesmo tempo não recebam tudo no mesmo segundo. Depois de 6 tentativas, o aviso vai para a fila de mortas, de onde alguém pode reprocessá-lo quando a loja corrigir o endpoint.</p>
+  <div class="codecol"><span class="file-tag">FilaDeEntregas.java</span><pre><code>/** Roda a cada poucos segundos. Cada entrega é independente: uma loja fora do ar não segura as outras. */
+<span class="k">public</span> <span class="k">void</span> rodar() {
+    Instant agora = relogio.agora();
+    <span class="k">for</span> (Entrega e : List.copyOf(pendentes)) {
+        <span class="k">if</span> (e.proxima().isAfter(agora)) continue;
+        pendentes.remove(e);
+        RespostaHttp r = lojas.get(e.loja()).receber(Assinatura.assinar(segredos.get(e.loja()), e.idEvento(), e.corpo(), agora));
+        int numero = e.tentativas() + 1;
+        <span class="k">if</span> (r.sucesso() &amp;&amp; r.demora().compareTo(LIMITE_DE_ESPERA) &lt;= 0) {
+            historico.add(<span class="k">new</span> Tentativa(agora, e.loja(), e.idEvento(), numero, "entregue"));
+        } else <span class="k">if</span> (numero &gt;= MAX_TENTATIVAS) {
+            mortas.add(<span class="k">new</span> Entrega(e.loja(), e.idEvento(), e.corpo(), numero, agora));
+            historico.add(<span class="k">new</span> Tentativa(agora, e.loja(), e.idEvento(), numero, r.status() + " → fila de mortas"));
+        } else {
+            Instant proxima = agora.plus(espera(numero));
+            pendentes.add(<span class="k">new</span> Entrega(e.loja(), e.idEvento(), e.corpo(), numero, proxima));
+            historico.add(<span class="k">new</span> Tentativa(agora, e.loja(), e.idEvento(), numero, r.status() + " → de novo às " + HORA.format(proxima)));
+        }
+    }
+}
+
+/** Backoff exponencial (30 s, 1 min, 2 min, 4 min, 8 min, até 1 h) com metade da espera sorteada. */
+<span class="k">private</span> Duration espera(int tentativa) {
+    long base = Math.min(3600, 30L &lt;&lt; (tentativa - 1));
+    <span class="k">return</span> Duration.ofSeconds(base / 2 + sorteioAte.applyAsLong(base / 2));
+}</code></pre></div>
+  <p class="hint">O simulador da trilha ganhou os webhooks do banco: ele assina como os bancos costumam documentar, espera 5 s pela resposta, reenvia até 4 vezes e às vezes duplica uma notificação que já tinha dado certo, com a chance sorteada pela semente.</p>
+</section>
+
+<section aria-labelledby="nu-h">
+  <span class="eyebrow">Limites</span>
+  <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
+  <div class="notes"><div class="note warn"><h3>Volume baixo e efeito idempotente</h3><p>Se o processamento é rápido e o efeito já é idempotente (gravar um estado, não somar um valor), a inbox é custo a mais. A assinatura continua obrigatória.</p></div><div class="note warn"><h3>A loja também precisa deduplicar</h3><p>A saída também é "pelo menos uma vez": um aviso entregue cuja resposta se perdeu é reenviado. A plataforma manda o id do evento e documenta que a loja deve deduplicar por ele.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Ordem: duas notificações sobre a mesma transferência podem ser processadas fora de ordem, e quem resolve isso é a máquina de estados do exemplo 11. E webhook não é fonte de verdade: um evento que o banco nunca mandou só aparece na conciliação (exemplo 15).</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Créditos em dobro sem explicação, timeouts do banco nos logs do endpoint, ou lojas reclamando de avisos que nunca chegaram durante uma instabilidade.</p></div></div>
+</section>
+
+<section aria-labelledby="nb-h">
+  <span class="eyebrow">Vizinhos</span>
+  <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
+    <tr><td>Transactional Outbox (exemplo 42 do design-pattern-learning)</td><td>A inbox é o lado de quem recebe: o outbox garante que o evento sai junto com a mudança de estado, e a inbox garante que ele é aplicado uma vez só. O aviso às lojas aqui é um outbox.</td></tr>
+    <tr><td>Exactly-once em mensageria (exemplo 14 do system-design-learning)</td><td>A mesma ideia: a entrega é pelo menos uma vez, e o "exatamente uma vez" é do efeito, obtido com deduplicação pelo id dentro da transação que aplica o efeito.</td></tr>
+    <tr><td>Sistema de pagamentos (exemplo 41 do system-design-learning)</td><td>Lá, o consumidor de webhooks deduplica e só anda para frente. Aqui entram a assinatura, a inbox e o lado de quem envia.</td></tr>
+    <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>Notificações de status passam pela inbox e depois pela máquina de estados, que ignora o que chegou atrasado.</td></tr>
+    <tr><td>Retry com backoff e fila com dead-letter (exemplos 08 e 13 do system-design-learning)</td><td>As peças da fila de entregas: espera crescente com jitter e um lugar para o que não deu certo.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Assinatura HMAC, id de evento e entrega repetida com espera crescente são o padrão de fato entre provedores. As diferenças estão no que entra na assinatura e em quem é responsável por repetir.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Stripe · webhooks assinados</span><h3>Timestamp dentro da assinatura</h3>
+      <p><b>Problema:</b> provar que a notificação veio da Stripe e impedir que uma notificação capturada seja reenviada depois.</p>
+      <p><b>Escolha:</b> um cabeçalho com o timestamp e a assinatura HMAC-SHA256 de <code>timestamp.corpo</code> (o formato <code>t=...,v1=...</code> do exemplo). As bibliotecas oficiais recusam timestamps fora de uma tolerância configurável.</p>
+      <p><b>Por quê:</b> o timestamp assinado limita o replay sem exigir que quem recebe guarde todos os ids para sempre.</p>
+      <p><b>Trade-off:</b> exige o corpo bruto, exatamente como chegou. Um framework que lê o JSON e o reserializa quebra a verificação.</p></div>
+    <div class="case"><span class="who">Standard Webhooks · especificação aberta</span><h3>O id também assinado</h3>
+      <p><b>Problema:</b> cada provedor com um formato próprio, e bibliotecas diferentes para cada um.</p>
+      <p><b>Escolha:</b> cabeçalhos padronizados para o id, o timestamp e a assinatura, que cobre os três: id, timestamp e corpo.</p>
+      <p><b>Por quê:</b> com o id assinado, quem recebe pode deduplicar pelo cabeçalho sem abrir o corpo. No exemplo, o id sai do corpo assinado justamente porque o cabeçalho <code>X-Evento</code> não é assinado.</p>
+      <p><b>Trade-off:</b> é um padrão recente, e nem todo provedor o segue. A plataforma ainda precisa falar o formato de cada banco.</p></div>
+    <div class="case"><span class="who">GitHub · webhooks de repositório</span><h3>Assinatura sem timestamp, reenvio manual</h3>
+      <p><b>Problema:</b> notificar milhões de integrações sobre eventos de repositório.</p>
+      <p><b>Escolha:</b> HMAC-SHA256 do corpo num cabeçalho, um id por entrega e um histórico de entregas no painel, de onde dá para reenviar.</p>
+      <p><b>Por quê:</b> o modelo é simples para quem integra, e quem perdeu entregas pode recuperá-las.</p>
+      <p><b>Trade-off:</b> sem timestamp na assinatura, a proteção contra replay depende de quem recebe guardar os ids já vistos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>As configurações abaixo decidem se a verificação é segura e se a inbox aguenta vários processadores. Os valores padrão estão indicados só onde são estáveis e bem documentados. Versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="t cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Java</td><td class="param"><code>MessageDigest.isEqual</code></td><td>compara a assinatura em tempo constante</td><td>—</td><td><code>String.equals</code> ou <code>Arrays.equals</code>, que param no primeiro byte diferente e deixam medir quanto já confere</td></tr>
+      <tr><td>Verificação</td><td class="param">tolerância do timestamp</td><td>janela em que uma requisição assinada é aceita</td><td>alguns minutos, conforme o provedor</td><td>janela de horas "para evitar problema de relógio": um replay tem horas para acontecer</td></tr>
+      <tr><td>Spring MVC</td><td class="param"><code>@RequestBody String</code></td><td>recebe o corpo exatamente como chegou</td><td>—</td><td>receber como objeto e reserializar para verificar: espaços e ordem de campos mudam, e a assinatura não confere</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>INSERT ... ON CONFLICT DO NOTHING</code></td><td>guarda o evento uma vez só, pelo id</td><td>—</td><td>procurar o id e depois inserir: duas cópias simultâneas passam pela busca</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>FOR UPDATE SKIP LOCKED</code></td><td>vários processadores pegam linhas diferentes da inbox ou da fila</td><td>—</td><td>dois processadores pegando o mesmo evento, ou um só processador para tudo</td></tr>
+      <tr><td>Fila de entregas</td><td class="param">tentativas e idade máxima</td><td>quando desistir e mandar para as mortas</td><td>depende da implementação</td><td>tentar para sempre: a fila cresce com uma loja que nunca vai voltar e atrasa o monitoramento</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pl-h">O corpo bruto no controlador e a inbox no banco de dados</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">WebhookController.java · Spring MVC</span>
+<pre>@PostMapping("/webhooks/aurora")
+ResponseEntity&lt;Void&gt; receber(@RequestHeader("X-Assinatura") String assinatura,
+<span class="hl">                              @RequestBody String corpo) {   <span class="c">// bruto, como chegou</span></span>
+    <span class="k">if</span> (!verificador.valida(assinatura, corpo, Instant.now())) {
+        <span class="k">return</span> ResponseEntity.status(401).build();
+    }
+    inbox.guardar(idDoCorpo(corpo), corpo);
+    <span class="k">return</span> ResponseEntity.ok().build();     <span class="c">// nada de processar aqui</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">inbox.sql · guardar uma vez, processar em paralelo</span>
+<pre><span class="k">CREATE TABLE</span> inbox (
+  id_evento    VARCHAR(80) <span class="k">PRIMARY KEY</span>,
+  origem       VARCHAR(20) <span class="k">NOT NULL</span>,
+  corpo        TEXT        <span class="k">NOT NULL</span>,
+  recebido_em  <span class="k">TIMESTAMP</span>   <span class="k">NOT NULL</span>,
+  processado_em <span class="k">TIMESTAMP</span>
+);
+
+<span class="k">INSERT INTO</span> inbox (id_evento, origem, corpo, recebido_em)
+<span class="k">VALUES</span> (:id, 'aurora', :corpo, now()) <span class="k">ON CONFLICT DO NOTHING</span>;
+
+<span class="c">-- cada processador pega um lote diferente</span>
+<span class="hl"><span class="k">SELECT</span> * <span class="k">FROM</span> inbox <span class="k">WHERE</span> processado_em <span class="k">IS NULL</span>
+ <span class="k">ORDER BY</span> recebido_em <span class="k">LIMIT</span> 100 <span class="k">FOR UPDATE SKIP LOCKED</span>;</span></pre>
+      <p class="hint">O crédito, a linha do aviso na tabela de entregas e o <code>processado_em</code> são gravados na mesma transação que fez o <code>SELECT</code>. Se o processador cair no meio, nada foi aplicado, e outro pega o evento.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Idade da inbox é o alarme</h3><p>Métrica do evento pendente mais antigo. Se cresce, o processador parou ou não dá conta, e os créditos estão atrasando mesmo com o endpoint respondendo 200.</p></div>
+    <div class="note"><h3>401 por banco</h3><p>Um pico de assinaturas recusadas costuma ser uma rotação de segredo que um lado fez antes do outro, ou uma tentativa de fraude. Os dois casos pedem alguém olhando.</p></div>
+    <div class="note"><h3>Segredos com rotação planejada</h3><p>Aceitar dois segredos durante a troca, com data para remover o antigo. O mesmo vale para os segredos de cada loja, que precisam poder trocar o seu pelo painel.</p></div>
+    <div class="note"><h3>Painel de entregas para a loja</h3><p>A loja vê as tentativas, os códigos de resposta e as mortas, e reenvia sozinha. Isso tira do suporte a pergunta "vocês mandaram o aviso?".</p></div>
+    <div class="note"><h3>Guarde o corpo bruto</h3><p>A inbox guarda o que o banco mandou, como mandou. É o que se consulta numa investigação e o que permite reprocessar depois de corrigir um bug.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Por que um webhook chega duplicado?</summary><p>Porque quem envia não sabe se a entrega deu certo quando a resposta se perde ou demora. A única forma de não perder é repetir, e repetir significa que quem recebe às vezes vê a mesma notificação duas vezes.</p></details>
+    <details><summary>Para que serve o timestamp na assinatura?</summary><p>Para limitar o replay. Sem ele, uma requisição legítima capturada continua válida para sempre. Com ele, só vale dentro da janela de tolerância.</p></details>
+    <details><summary>Por que responder antes de processar?</summary><p>Porque quem envia tem um limite de espera. Processar dentro da requisição amarra a resposta ao tempo de tudo o que vem depois, e uma lentidão qualquer vira reenvio.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>O que é uma inbox, e como ela se relaciona com o outbox?</summary><p>É uma tabela onde os eventos recebidos são guardados, deduplicados pelo id, antes do processamento. O outbox garante que um evento sai junto com a mudança que o gerou; a inbox garante que um evento recebido é aplicado uma vez. Juntos, dão efeito exatamente uma vez sobre uma entrega pelo menos uma vez.</p></details>
+    <details><summary>Por que comparar a assinatura em tempo constante?</summary><p>Uma comparação que para no primeiro byte diferente responde um pouco mais rápido quanto menos bytes conferem. Medindo muitas tentativas, é possível descobrir a assinatura byte a byte.</p></details>
+    <details><summary>Como trocar o segredo sem perder notificações?</summary><p>Aceitar o novo e o antigo durante a troca: primeiro quem recebe passa a aceitar os dois, depois quem envia passa a assinar com o novo, e por fim o antigo é removido.</p></details>
+    <details><summary>Como evitar que uma loja fora do ar atrase as outras?</summary><p>Cada entrega é agendada e tentada de forma independente, com a sua própria espera. Uma fila única processada em ordem deixa a primeira loja com problema segurar todas as de trás.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Uma loja recebeu crédito em dobro num dia de instabilidade dela. Como?</summary>
+      <p>O endpoint que recebe do banco avisava a loja antes de responder. Com a loja lenta, o endpoint passou do limite do banco, o banco reenviou, e cada reenvio creditou de novo.</p>
+      <p class="fu"><b>Follow-up:</b> "Deduplicar pelo id não bastaria?" Resolveria o crédito em dobro, mas o banco continuaria esperando pela loja. A correção completa é responder logo e avisar a loja depois.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o timeout do lado de quem recebe, que não muda o limite do banco.</p></details>
+    <details><summary>A verificação de assinatura falha só em algumas notificações. Por onde começar?</summary>
+      <p>Pelo corpo: verificar sobre o corpo reserializado em vez do bruto falha quando há acentos, espaços ou campos em outra ordem. Depois, relógio: um servidor com o relógio errado recusa timestamps válidos.</p>
+      <p class="fu"><b>Follow-up:</b> "E se for rotação de segredo?" Aí falham todas a partir de um horário, não algumas. Aceite os dois segredos durante a troca.</p>
+      <p class="pit"><b>Erro comum:</b> desligar a verificação "temporariamente" para destravar.</p></details>
+    <details><summary>Como você garante que nenhum aviso para as lojas se perdeu?</summary>
+      <p>O aviso é gravado na mesma transação do crédito, a fila tenta até um limite e manda o resto para as mortas, e uma métrica alerta quando a fila de mortas cresce. Nada é descartado em silêncio.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a loja nunca corrigir?" O painel mostra as mortas, e a loja pode consultar o estado das transações pela API, que é a fonte de verdade.</p>
+      <p class="pit"><b>Erro comum:</b> tratar o webhook como a única forma de a loja saber do crédito.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="rn-h">
+  <span class="eyebrow">Rodando o exemplo</span>
+  <h2 id="rn-h">Demo em 6 cenários</h2>
+  <pre class="where">./mvnw -q compile exec:java -Dexec.args=13
+./mvnw -q compile exec:java -Dexec.args=webhooks</pre>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/connectivity/webhooks/WebhooksDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=13</code>.</p>
+  <p class="hint">Cenários: tudo dentro da requisição, sem assinatura, a assinatura com janela e rotação, a inbox, a entrega às lojas com backoff e fila de mortas, e 40 créditos com duplicações sorteadas pela semente. Saída real da demo:</p>
+  <pre class="where">=========================================================================
+1. Antes: o endpoint credita e avisa a loja dentro da requisição do banco
+=========================================================================
+  crédito de R$ 120,00 para a loja-2, que está fora do ar (cada aviso espera 10 s)
+  o endpoint leva 31 s para responder; o banco desiste aos 5 s e manda de novo → 4 requisições
+  saldo da loja-2: R$ 480,00 (4 créditos)  ·  avisos descartados: 4  ·  avisos que a loja recebeu: 0
+  Uma loja fora do ar fez o banco reenviar, e cada reenvio creditou de novo.
+
+================================================================================
+2. Antes: sem verificar a assinatura, qualquer um que alcance o endpoint credita
+================================================================================
+  requisição forjada, sem assinatura, de R$ 9.999,00 → HTTP 200, saldo da loja-1: R$ 9.999,00
+  um crédito legítimo de R$ 120,00, capturado e reenviado no dia seguinte → creditado duas vezes, saldo: R$ 10.239,00
+
+======================================================================
+3. Depois: assinatura sobre timestamp e corpo, com janela de 5 minutos
+======================================================================
+  legítima, agora                              → aceita
+  corpo alterado para R$ 12.000,00             → recusada (401)
+  a mesma requisição, 1 dia depois             → recusada (401)
+  sem cabeçalho de assinatura                  → recusada (401)
+  assinada com outro segredo                   → recusada (401)
+
+── rotação: o banco passa a assinar com um segredo novo ────────
+  com o segredo novo, enquanto os dois valem   → aceita
+  com o antigo, enquanto os dois valem         → aceita
+  com o antigo, depois da troca                → recusada (401)
+
+===============================================================
+4. Depois: inbox — responde em milissegundos e processa uma vez
+===============================================================
+  o mesmo crédito, com a loja-2 fora do ar como no cenário 1: o banco mandou 2 requisições (uma duplicada)
+  eventos na inbox: 1  ·  processados agora: 1  ·  numa segunda rodada: 0
+  saldo da loja-2: R$ 120,00  ·  aviso para a loja-2 esperando na fila de entregas: 1
+  A loja fora do ar não chega à requisição do banco: ela só atrasa o próprio aviso.
+
+====================================================================
+5. Depois: entrega às lojas com backoff, isolamento e fila de mortas
+====================================================================
+  loja-1 no ar · loja-2 responde 503 até 12:03:00 · loja-3 não responde até 12:30:00
+  12:00:00  loja-1 evt-1 tentativa 1 → entregue
+  12:00:00  loja-2 evt-2 tentativa 1 → 503 → de novo às 12:00:23
+  12:00:00  loja-3 evt-3 tentativa 1 → 504 → de novo às 12:00:28
+  12:00:30  loja-2 evt-2 tentativa 2 → 503 → de novo às 12:01:18
+  12:00:30  loja-3 evt-3 tentativa 2 → 504 → de novo às 12:01:02
+  12:01:10  loja-3 evt-3 tentativa 3 → 504 → de novo às 12:03:01
+  12:01:20  loja-2 evt-2 tentativa 3 → 503 → de novo às 12:02:53
+  12:03:00  loja-2 evt-2 tentativa 4 → entregue
+  12:03:10  loja-3 evt-3 tentativa 4 → 504 → de novo às 12:06:31
+  12:06:40  loja-3 evt-3 tentativa 5 → 504 → de novo às 12:11:21
+  12:11:30  loja-3 evt-3 tentativa 6 → 504 → fila de mortas
+  12:31:00  a loja-3 corrigiu o endpoint; alguém reprocessa as mortas dela: 1
+  12:31:00  loja-3 evt-3 tentativa 1 → entregue
+  As esperas dobram e metade delas é sorteada pela semente: muitas lojas voltando juntas não recebem tudo no mesmo segundo.
+
+================================================================
+6. 40 créditos, o banco duplica 25% das notificações, semente 13
+================================================================
+  esperado na conta da loja-1: R$ 1.600,00
+  antes:  48 requisições do banco → creditado R$ 1.950,00, a loja recebeu 48 avisos para 40 eventos
+  depois: 48 requisições do banco → creditado R$ 1.600,00, a loja recebeu 40 avisos para 40 eventos
+  A mesma semente sorteia as mesmas duplicações para os dois lados.</pre>
+</section>
+</main>
+<script>
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const brl = c => "R$ " + (c / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+  const hora = t => { const s = 12 * 3600 + t, d = Math.floor(t / 86400); return (d ? "D+" + d + " " : "") + [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":"); };
+  const VALOR = 12000, TOLERANCIA = 300, MAX = 6;
+  let loja = "no-ar", st;
+
+  function reset() {
+    st = { t: 0, n: 0, ultimo: null,
+      A: { saldo: 0, legit: 0, avisos: 0, descartados: 0, log: [] },
+      D: { saldo: 0, inbox: new Set(), fila: [], mortas: 0, avisos: 0, log: [] } };
+  }
+
+  // Antes: credita e avisa a loja na requisição. Loja fora: 3 avisos de 10 s = 31 s, o banco desiste aos 5 s e reenvia (4 vezes).
+  function antes(req) {
+    const A = st.A;
+    if (!req.assinada && req.forjada) { A.saldo += req.valor; A.log.push(hora(st.t) + "  forjada → 200, creditado " + brl(req.valor)); return; }
+    const tentativas = loja === "fora" ? 4 : 1;
+    for (let i = 0; i < tentativas; i++) {
+      A.saldo += req.valor;
+      if (loja === "fora") A.descartados++; else A.avisos++;
+    }
+    A.log.push(hora(st.t) + "  " + req.id + (req.replay ? " (reenviada)" : "") + " → " + (loja === "fora"
+      ? "31 s para responder; o banco mandou 4 vezes, 4 créditos, aviso descartado"
+      : "200, creditado, loja avisada"));
+  }
+
+  // Depois: assinatura com janela, inbox pelo id, processador, fila de entregas.
+  function depois(req) {
+    const D = st.D;
+    if (!req.assinada) { D.log.push(hora(st.t) + "  " + (req.forjada ? "forjada" : req.id) + " → 401 (sem assinatura válida)"); return; }
+    if (Math.abs(st.t - req.ts) > TOLERANCIA) { D.log.push(hora(st.t) + "  " + req.id + " reenviada → 401 (timestamp fora da janela)"); return; }
+    if (D.inbox.has(req.id)) { D.log.push(hora(st.t) + "  " + req.id + " → 200, já estava na inbox: nada muda"); return; }
+    D.inbox.add(req.id);
+    D.saldo += req.valor;                                    // o processador roda logo depois
+    D.fila.push({ id: req.id, tent: 0 });
+    D.log.push(hora(st.t) + "  " + req.id + " → 200 em 50 ms, guardado e processado uma vez");
+    entregar();
+  }
+
+  function entregar() {
+    const D = st.D;
+    D.fila = D.fila.filter(e => {
+      e.tent++;
+      if (loja === "no-ar") { D.avisos++; D.log.push(hora(st.t) + "  aviso " + e.id + " entregue (tentativa " + e.tent + ")"); return false; }
+      if (e.tent >= MAX) { D.mortas++; D.log.push(hora(st.t) + "  aviso " + e.id + " → fila de mortas"); return false; }
+      D.log.push(hora(st.t) + "  aviso " + e.id + " sem resposta (tentativa " + e.tent + "), fica na fila");
+      return true;
+    });
+  }
+
+  function chega(tipo) {
+    if (tipo === "reset") { reset(); return; }
+    if (tipo === "tempo") { st.t += 300; st.A.log.push(hora(st.t) + "  (5 min depois)"); st.D.log.push(hora(st.t) + "  (5 min depois)"); entregar(); return; }
+    let req;
+    if (tipo === "novo") { st.n++; st.t += 1; req = { id: "evt-" + st.n, valor: VALOR, assinada: true, ts: st.t }; st.ultimo = req; st.A.legit += VALOR; }
+    else if (tipo === "dup") { if (!st.ultimo) return; st.t += 1; req = Object.assign({}, st.ultimo, { ts: st.t }); }
+    else if (tipo === "replay") { if (!st.ultimo) return; st.t += 86400; req = Object.assign({}, st.ultimo, { replay: true }); }
+    else if (tipo === "forjada") { st.t += 1; req = { id: "evt-x", valor: 999900, assinada: false, forjada: true, ts: st.t }; }
+    antes(req); depois(req);
+  }
+
+  function render() {
+    document.querySelectorAll("[data-loja]").forEach(b => b.setAttribute("aria-pressed", b.dataset.loja === loja));
+    const A = st.A, D = st.D;
+    $("b-big").textContent = "saldo da loja: " + brl(A.saldo);
+    $("a-big").textContent = "saldo da loja: " + brl(D.saldo);
+    $("b-esp").textContent = brl(A.legit);
+    $("b-av").textContent = A.avisos + " recebidos · " + A.descartados + " descartados";
+    $("a-in").textContent = D.inbox.size + " eventos";
+    $("a-av").textContent = D.avisos + " entregues · " + D.fila.length + " na fila · " + D.mortas + " mortas";
+    $("b-log").textContent = A.log.length ? A.log.join("\n") : "nenhuma requisição ainda";
+    $("a-log").textContent = D.log.length ? D.log.join("\n") : "nenhuma requisição ainda";
+    const v = $("verdict");
+    let cls = "", txt = "Mande um crédito. Depois tente a duplicada, a reenviada e a forjada.";
+    if (A.saldo > A.legit) { cls = "bad"; txt = "💥 Antes: a loja tem " + brl(A.saldo) + " para " + brl(A.legit) + " em créditos legítimos. Depois: " + brl(D.saldo) + "."; }
+    else if (D.fila.length) { txt = "Depois: o crédito já está na conta, e o aviso espera a loja voltar, sem segurar o banco. Ponha a loja no ar e passe 5 minutos."; }
+    else if (A.log.length) { cls = "ok"; txt = "✓ Até aqui, as duas versões creditaram o mesmo valor. Tente deixar a loja fora do ar."; }
+    v.className = "verdict " + cls; v.textContent = txt;
+  }
+
+  document.querySelectorAll("[data-loja]").forEach(b => b.addEventListener("click", () => { loja = b.dataset.loja; render(); }));
+  document.querySelectorAll("[data-r]").forEach(b => b.addEventListener("click", () => { chega(b.dataset.r); render(); }));
+  reset(); render();
+})();
+
+</script>
+</html>
