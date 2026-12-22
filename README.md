@@ -57,6 +57,14 @@ Na IDE, abra a pasta como projeto Maven (pelo `pom.xml`) e rode o `main` de qual
 | 21 | Vertical Slice Architecture | Arquitetura de software | A API de reservas do #01 em camadas e em fatias, com o mesmo pedido de mudança e os mesmos testes | `architecture/slices` | [docs](docs/architecture/21-vertical-slices.html) |
 | 22 | Branch by Abstraction | Arquitetura de software | Um cálculo de preços usado por checkout, cotação e relatório, trocado atrás de uma costura e de uma flag por chamador | `architecture/branchbyabstraction` | [docs](docs/architecture/22-branch-by-abstraction.html) |
 | 23 | Parallel run | Arquitetura de software | Um motor de comissões rodado ao lado do legado sobre o mesmo mês, com rodadas comparadas e uma porta de corte | `architecture/parallelrun` | [docs](docs/architecture/23-parallel-run.html) |
+| 24 | Characterization tests | Qualidade e testes | Um cálculo de frete legado com três comportamentos escondidos, gravado antes da reescrita | `testing/characterization` | [docs](docs/testing/24-characterization.html) |
+| 25 | Approval testing | Qualidade e testes | Um recibo com data e id: aprovação humana, limpeza e diff | `testing/approval` | [docs](docs/testing/25-approval-testing.html) |
+| 26 | Fuzzing | Qualidade e testes | Um parser de linhas de arquivo de retorno com defeito raso, fuzzer com feedback de cobertura | `testing/fuzzing` | [docs](docs/testing/26-fuzzing.html) |
+| 27 | Architecture Decision Records | Arquitetura de software | Registro de decisões com regras de governança que rodam como testes | `architecture/adr` | [docs](docs/architecture/27-adr.html) |
+| 28 | Modelo C4 verificado contra o código | Arquitetura de software | Pedidos, Pagamentos e Contabilidade, com a dependência proibida pelo modelo conferida por reflexão | `architecture/c4` | [docs](docs/architecture/28-c4.html) |
+| 29 | Utility tree e ATAM | Arquitetura de software | Quatro atributos de qualidade, três candidatas e os pontos de sensibilidade | `architecture/utilitytree` | [docs](docs/architecture/29-utility-tree.html) |
+| 30 | Event storming | Arquitetura de software | Mapa de uma loja online, pontos quentes e contextos sugeridos | `architecture/eventstorming` | [docs](docs/architecture/30-event-storming.html) |
+| 31 | Arquitetura evolutiva | Arquitetura de software | Seis releases de um sistema, atalhos de camada, ciclos e uma catraca sobre a tendência | `architecture/evolutionary` | [docs](docs/architecture/31-evolutionary.html) |
 
 ## Estrutura
 
@@ -81,7 +89,7 @@ Para adicionar um exemplo: crie o pacote com a `XxxDemo`, registre uma linha em 
 
 ## Notas sobre a trilha
 
-Os 21 exemplos planejados estão implementados, e os exemplos 22 e 23 vêm da análise de lacunas de Arquitetura (migração gradual e comparação paralela antes do corte). A trilha **Conectividade bancária** (11 a 17) tem um simulador de bancos próprio, reaproveitado pelo 18 e pelo 19.
+Os 21 exemplos planejados estão implementados, os exemplos 22 e 23 vêm da análise de lacunas de Arquitetura (migração gradual e comparação paralela antes do corte), e os de 24 a 31 completam testes e arquitetura com técnicas que o caderno ainda não tinha. A trilha **Conectividade bancária** (11 a 17) tem um simulador de bancos próprio, reaproveitado pelo 18 e pelo 19.
 
 O simulador de bancos fica num pacote compartilhado (`connectivity/simulator`), e não dentro de um exemplo. Ele já nasceu determinístico, para o #18 poder usá-lo sem refatorar a trilha: relógio injetado, falhas (timeout, duplicação, reordenação, arquivo repetido) sorteadas por um `Random` com seed e nenhuma dependência do escalonador de threads.
 

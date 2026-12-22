@@ -3,6 +3,14 @@ package softwarearchitecture;
 import softwarearchitecture.architecture.aggregate.AggregateDemo;
 import softwarearchitecture.architecture.branchbyabstraction.BranchByAbstractionDemo;
 import softwarearchitecture.architecture.parallelrun.ParallelRunDemo;
+import softwarearchitecture.testing.characterization.CaracterizacaoDemo;
+import softwarearchitecture.testing.approval.AprovacaoDemo;
+import softwarearchitecture.testing.fuzzing.FuzzingDemo;
+import softwarearchitecture.architecture.adr.AdrDemo;
+import softwarearchitecture.architecture.c4.C4Demo;
+import softwarearchitecture.architecture.utilitytree.UtilityTreeDemo;
+import softwarearchitecture.architecture.eventstorming.EventStormingDemo;
+import softwarearchitecture.architecture.evolutionary.EvolutionaryDemo;
 import softwarearchitecture.architecture.clean.CleanArchitectureDemo;
 import softwarearchitecture.architecture.contexts.ContextsDemo;
 import softwarearchitecture.architecture.events.EventosDemo;
@@ -72,7 +80,15 @@ public final class Launcher {
             new Example("20", "event-driven", "Arquitetura orientada a eventos: coreografia e orquestração", "architecture/20-event-driven.html", EventosDemo::main),
             new Example("21", "vertical-slices", "Vertical Slice Architecture", "architecture/21-vertical-slices.html", FatiasDemo::main),
             new Example("22", "branch-by-abstraction", "Branch by Abstraction: trocar um cálculo sem branch longo", "architecture/22-branch-by-abstraction.html", BranchByAbstractionDemo::main),
-            new Example("23", "parallel-run", "Parallel run: o motor novo calcula ao lado do legado até o corte", "architecture/23-parallel-run.html", ParallelRunDemo::main));
+            new Example("23", "parallel-run", "Parallel run: o motor novo calcula ao lado do legado até o corte", "architecture/23-parallel-run.html", ParallelRunDemo::main),
+            new Example("24", "characterization", "Characterization tests: gravar o comportamento antes de refatorar", "testing/24-characterization.html", CaracterizacaoDemo::main),
+            new Example("25", "approval-testing", "Approval testing: o texto aprovado por uma pessoa e o diff", "testing/25-approval-testing.html", AprovacaoDemo::main),
+            new Example("26", "fuzzing", "Fuzzing: mutação guiada pela cobertura e a entrada mínima", "testing/26-fuzzing.html", FuzzingDemo::main),
+            new Example("27", "adr", "Architecture Decision Records com governança checada", "architecture/27-adr.html", AdrDemo::main),
+            new Example("28", "c4", "Modelo C4 verificado contra o código", "architecture/28-c4.html", C4Demo::main),
+            new Example("29", "utility-tree", "Utility tree e ATAM: cenários, pesos e pontos de sensibilidade", "architecture/29-utility-tree.html", UtilityTreeDemo::main),
+            new Example("30", "event-storming", "Event storming: pontos quentes e contextos sugeridos", "architecture/30-event-storming.html", EventStormingDemo::main),
+            new Example("31", "evolutionary", "Arquitetura evolutiva: métricas de acoplamento por release", "architecture/31-evolutionary.html", EvolutionaryDemo::main));
 
     private Launcher() {
     }
