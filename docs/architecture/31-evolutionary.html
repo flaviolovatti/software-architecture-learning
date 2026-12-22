@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arquitetura evolutiva · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html" aria-current="page">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 31</span>
+  <h1>Arquitetura evolutiva</h1>
+  <p class="lede">A arquitetura muda com o tempo. A contagem de atalhos de camada por release mostra a direção. Uma regra fixa barra a release que fecha um ciclo, e uma catraca sobre a tendência barra a deriva já no primeiro atalho.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 1 compara a contagem de atalhos com a instabilidade média, que esconde a deriva. A cena 2 roda as duas funções de fitness em cada release: a regra fixa só barra a 1.3, e a catraca já barraria a 1.1. A cena 3 mostra a correção.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">Tendência: os atalhos de camada sobem enquanto a média de instabilidade cai</button><button data-s="1" aria-pressed="false">Funções de fitness: uma regra fixa e uma catraca sobre a tendência</button><button data-s="2" aria-pressed="false">Depois da correção: o domínio volta a não depender de ninguém</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  release 1.0 · atalhos de camada 0 · I(dominio) 0.00 · instabilidade média 0.63
+  release 1.1 · atalhos de camada 1 · I(dominio) 0.00 · instabilidade média 0.54
+  release 1.2 · atalhos de camada 2 · I(dominio) 0.00 · instabilidade média 0.50
+  release 1.3 · atalhos de camada 3 · I(dominio) 0.33 · instabilidade média 0.56
+  release 1.4 · atalhos de camada 0 · I(dominio) 0.00 · instabilidade média 0.63
+  release 1.5 · atalhos de camada 0 · I(dominio) 0.00 · instabilidade média 0.67
+  a média cai de 0.63 para 0.50 justamente quando os atalhos aparecem: ela esconde a deriva.
+  a contagem de atalhos mostra a direção desde a 1.1, duas releases antes do ciclo.</pre><pre class="where" data-p="1" style="display:none">  release 1.0 · regra fixa: passa · catraca: passa
+  release 1.1 · regra fixa: passa · catraca: BARRA (atalhos 0 → 1)
+    · atalho novo: aplicacao → infra
+  release 1.2 · regra fixa: passa · catraca: BARRA (atalhos 1 → 2)
+    · atalho novo: web → infra
+  release 1.3 · regra fixa: BARRA · catraca: BARRA (atalhos 2 → 3)
+    · ciclo entre dominio ↔ infra
+    · dominio depende de [infra]
+    · atalho novo: dominio → infra
+  release 1.4 · regra fixa: passa · catraca: passa
+  release 1.5 · regra fixa: passa · catraca: passa
+  só com a regra fixa, a deriva passa por duas releases e é barrada apenas na 1.3, já com o ciclo.
+  com a catraca, o primeiro atalho já não entra: a 1.1 teria sido barrada.</pre><pre class="where" data-p="2" style="display:none">  release 1.4 · atalhos 0 · ciclos 0 · I(dominio) 0.00
+  release 1.5 · o pacote relatorios entra e depende só de aplicacao: regra fixa passa, catraca passa
+  o que a função de fitness protege não é uma arquitetura fixa, é a direção das dependências ao longo do tempo.</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">DEPOIS · after/Metricas.java</span><pre><code>public final class Metricas {
+
+    /** O que cada pacote pode conhecer. É uma decisão do time, e muda junto com a arquitetura. */
+    public static final Map&lt;String, Set&lt;String&gt;&gt; PERMITIDAS = Map.of(
+            "web", Set.of("aplicacao"),
+            "relatorios", Set.of("aplicacao"),
+            "aplicacao", Set.of("dominio"),
+            "infra", Set.of("dominio"),
+            "dominio", Set.of());
+
+    private Metricas() {
+    }
+
+    public static Map&lt;String, Integer&gt; ca(Release r) {
+        Map&lt;String, Integer&gt; ca = new HashMap&lt;&gt;();
+        r.pacotes().forEach(p -&gt; ca.putIfAbsent(p.nome(), 0));
+        for (Pacote p : r.pacotes()) {
+            for (String d : p.dependencias()) ca.merge(d, 1, Integer::sum);
+        }
+        return ca;
+    }
+
+    public static Map&lt;String, Double&gt; instabilidade(Release r) {
+        Map&lt;String, Integer&gt; ca = ca(r);
+        Map&lt;String, Double&gt; out = new HashMap&lt;&gt;();
+        for (Pacote p : r.pacotes()) {
+            int ce = p.dependencias().size();
+            int total = ca.get(p.nome()) + ce;
+            out.put(p.nome(), total == 0 ? 0.0 : (double) ce / total);
+        }
+        return out;
+    }
+
+    public static double instabilidadeMedia(Release r) {
+        return instabilidade(r).values().stream().mapToDouble(Double::doubleValue).average().orElse(0);
+    }
+
+    /** Dependências que a lista de permitidas não prevê, como "web → infra". */
+    public static List&lt;String&gt; atalhosDeCamada(Release r) {
+        List&lt;String&gt; out = new ArrayList&lt;&gt;();
+        for (Pacote p : r.pacotes()) {
+            Set&lt;String&gt; permitidas = PERMITIDAS.getOrDefault(p.nome(), Set.of());
+            new TreeSet&lt;&gt;(p.dependencias()).stream()
+                    .filter(d -&gt; !permitidas.contains(d))
+                    .forEach(d -&gt; out.add(p.nome() + " → " + d));
+        }
+        return out;
+    }
+
+    /** Grupos de pacotes que dependem uns dos outros em círculo, cada um em ordem alfabética. */
+    public static List&lt;Set&lt;String&gt;&gt; ciclos(Release r) {
+        Map&lt;String, Set&lt;String&gt;&gt; grafo = new HashMap&lt;&gt;();
+        r.pacotes().forEach(p -&gt; grafo.put(p.nome(), p.dependencias()));
+        Map&lt;String, Set&lt;String&gt;&gt; alcanca = new HashMap&lt;&gt;();
+        grafo.keySet().forEach(n -&gt; alcanca.put(n, alcancaveis(n, grafo)));
+        List&lt;Set&lt;String&gt;&gt; out = new ArrayList&lt;&gt;();
+        Set&lt;String&gt; vistos = new HashSet&lt;&gt;();
+        for (String n : new TreeSet&lt;&gt;(grafo.keySet())) {
+            if (vistos.contains(n) || !alcanca.get(n).contains(n)) continue;
+            Set&lt;String&gt; grupo = new TreeSet&lt;&gt;();
+            for (String m : grafo.keySet()) {
+                if (alcanca.get(n).contains(m) &amp;&amp; alcanca.get(m).contains(n)) grupo.add(m);
+            }
+            vistos.addAll(grupo);
+            out.add(grupo);
+        }
+        return out;
+    }
+
+    /** A regra fixa: nenhum ciclo, e o domínio não depende de nenhum outro pacote. */
+    public static List&lt;String&gt; violacoesDaRegraFixa(Release r) {
+        List&lt;String&gt; out = new ArrayList&lt;&gt;();
+        ciclos(r).forEach(c -&gt; out.add("ciclo entre " + String.join(" ↔ ", c)));
+        r.pacotes().stream()
+                .filter(p -&gt; p.nome().equals("dominio") &amp;&amp; !p.dependencias().isEmpty())
+                .forEach(p -&gt; out.add("dominio depende de " + new TreeSet&lt;&gt;(p.dependencias())));
+        return out;
+    }
+
+    /** A catraca: o número de atalhos de camada não pode crescer em relação à release anterior. */
+    public static boolean catracaPassa(Release anterior, Release atual) {
+        int antes = anterior == null ? 0 : atalhosDeCamada(anterior).size();
+        return atalhosDeCamada(atual).size() &lt;= antes;
+    }
+
+    private static Set&lt;String&gt; alcancaveis(String origem, Map&lt;String, Set&lt;String&gt;&gt; grafo) {
+        Set&lt;String&gt; out = new HashSet&lt;&gt;();
+        Deque&lt;String&gt; fila = new ArrayDeque&lt;&gt;(grafo.getOrDefault(origem, Set.of()));
+        while (!fila.isEmpty()) {
+            String n = fila.pop();
+            if (out.add(n)) fila.addAll(grafo.getOrDefault(n, Set.of()));
+        }
+        return out;
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>As métricas de Martin são aproximações. Uma dependência pode existir sem um import real, e métricas por pacote não capturam bem a intenção. A instabilidade média, sozinha, engana: ela cai justamente quando os atalhos aparecem. As regras desta demo (sem ciclos, domínio sem dependências e a catraca de atalhos) barram direções específicas, não toda má decisão. A lista de dependências permitidas é uma decisão do time e precisa mudar junto com a arquitetura. Esta demo usa um histórico simulado. Num projeto real, as dependências viriam de um extrator de imports ou do próprio build.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>O que significa uma instabilidade igual a 1, e por que ela não é um problema por si só?</li><li>Por que uma função de fitness que olha a tendência é mais útil do que um limite fixo por release?</li><li>Como você extrairia as dependências reais de um projeto Java para alimentar essa verificação?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>architecture/evolutionary/EvolutionaryDemo.java</li><li>architecture/evolutionary/after/Metricas.java</li><li>architecture/evolutionary/after/Pacote.java</li><li>architecture/evolutionary/after/Release.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>
