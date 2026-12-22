@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fuzzing · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html" aria-current="page">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 26</span>
+  <h1>Fuzzing</h1>
+  <p class="lede">Gerar entradas por mutação e guiar a geração pela cobertura do código. A demo mede as duas estratégias em vinte sementes, e o resultado não é o que se esperaria.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A cena 2 mostra o caso mínimo e a comparação com vinte sementes. A cena 3 roda o mesmo fuzzer no parser corrigido.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">Mutação aleatória pura: cada mutação parte sempre da semente</button><button data-s="1" aria-pressed="false">Guiado pela cobertura: entradas que tocam ramos novos viram sementes</button><button data-s="2" aria-pressed="false">A correção: o mesmo fuzzer, com o mesmo orçamento, no parser corrigido</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  semente 7: execuções 565, marcas de cobertura 7, falha: StringIndexOutOfBoundsException</pre><pre class="where" data-p="1" style="display:none">  semente 7: execuções 667, marcas de cobertura 7, falha: StringIndexOutOfBoundsException
+  entrada mínima que reproduz: "T0050020261223no parci|" (23 caracteres)
+  o caminho que estoura é ler a barra e depois o caractere que já não existe: ramo que a semente não tocava.
+  aleatório : achou em 20 de 20 sementes, média de 243 execuções até a falha
+  guiado    : achou em 20 de 20 sementes, média de 376 execuções até a falha
+  neste defeito raso, a aleatória já acha, e o guiado gasta execuções em ramos que não levam ao defeito.
+  o feedback compensa quando o defeito fica atrás de uma cadeia de condições, e não logo na primeira bifurcação.</pre><pre class="where" data-p="2" style="display:none">  execuções 50000, marcas de cobertura 8, falha: nenhuma
+  sem falha não quer dizer correto: o fuzzer só prova o que explorou. Os testes de exemplo continuam necessários.</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">ANTES · before/ParserDeLinha.java</span><pre><code>package softwarearchitecture.testing.fuzzing.before;
+
+import softwarearchitecture.testing.fuzzing.after.Cobertura;
+
+/**
+ * O parser de linhas de arquivo de retorno, na versão que foi para produção.
+ * Formato: T + código (3) + valor (10 dígitos) + data (8) + texto livre.
+ * Bug: quando o texto tem '|' (indicador de parcela), ele lê dois caracteres depois da barra sem checar o tamanho.
+ */
+public final class ParserDeLinha {
+
+    public record Lancamento(String codigo, long centavos, String data, String texto) {
+    }
+
+    public Lancamento parse(String linha) {
+        Cobertura.marca("inicio");
+        if (linha == null || linha.length() &lt; 22) {
+            Cobertura.marca("curta");
+            throw new IllegalArgumentException("linha curta");
+        }
+        if (linha.charAt(0) != 'T') {
+            Cobertura.marca("tipo-errado");
+            throw new IllegalArgumentException("tipo de registro");
+        }
+        String valor = linha.substring(4, 14);
+        if (!valor.matches("\\d+")) {
+            Cobertura.marca("valor-invalido");
+            throw new IllegalArgumentException("valor não numérico");
+        }
+        String texto = linha.substring(22);
+        if (texto.indexOf('|') &gt;= 0) {
+            Cobertura.marca("parcela");
+            int barra = texto.indexOf('|');
+            char atual = texto.charAt(barra + 1);        // BUG: sem checar o tamanho
+            char total = texto.charAt(barra + 3);        // BUG: '|1' no fim do texto estoura aqui
+            Cobertura.marca(atual == total ? "parcela-final" : "parcela-em-andamento");
+        }
+        Cobertura.marca("ok");
+        return new Lancamento(linha.substring(1, 4), Long.parseLong(valor), linha.substring(14, 22), texto);
+    }
+}
+</code></pre></div>
+<div class="codecol"><span class="file-tag">DEPOIS · after/ParserDeLinhaCorrigido.java</span><pre><code>    public ParserDeLinha.Lancamento parse(String linha) {
+        Cobertura.marca("inicio");
+        if (linha == null || linha.length() &lt; 22) {
+            Cobertura.marca("curta");
+            throw new IllegalArgumentException("linha curta");
+        }
+        if (linha.charAt(0) != 'T') {
+            Cobertura.marca("tipo-errado");
+            throw new IllegalArgumentException("tipo de registro");
+        }
+        String valor = linha.substring(4, 14);
+        if (!valor.matches("\\d+")) {
+            Cobertura.marca("valor-invalido");
+            throw new IllegalArgumentException("valor não numérico");
+        }
+        String texto = linha.substring(22);
+        int barra = texto.indexOf('|');
+        if (barra &gt;= 0) {
+            Cobertura.marca("parcela");
+            if (barra + 3 &gt;= texto.length()) {
+                Cobertura.marca("parcela-incompleta");
+                throw new IllegalArgumentException("parcela incompleta");
+            }
+            char atual = texto.charAt(barra + 1);
+            char total = texto.charAt(barra + 3);
+            Cobertura.marca(atual == total ? "parcela-final" : "parcela-em-andamento");
+        }
+        Cobertura.marca("ok");
+        return new ParserDeLinha.Lancamento(linha.substring(1, 4), Long.parseLong(valor), linha.substring(14, 22), texto);
+    }
+}
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>Sem falha não é prova de correção: o fuzzer só explora o espaço que alcança. O feedback de cobertura também não é garantia de ganho. Neste defeito raso, a mutação aleatória acha mais rápido, porque o caminho para o defeito é curto. O guiado compensa quando o defeito fica atrás de uma cadeia de condições. Fuzzing complementa os testes de exemplo e o property-based, não os substitui.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Por que um defeito raso pode ser encontrado mais rápido por mutação aleatória do que por uma estratégia guiada?</li><li>Como você transformaria a entrada mínima da demo em um teste de regressão permanente?</li><li>Qual é a diferença entre fuzzing e property-based testing, e quando você usaria cada um?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>testing/fuzzing/FuzzingDemo.java</li><li>testing/fuzzing/after/Cobertura.java</li><li>testing/fuzzing/after/Fuzzer.java</li><li>testing/fuzzing/after/ParserDeLinhaCorrigido.java</li><li>testing/fuzzing/before/ParserDeLinha.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Characterization tests · Arquitetura de software</title>
+<link rel="stylesheet" href="../assets/caderno.css">
+<style></style>
+<body class="">
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
+    <a href="../architecture/02-aggregate.html">02 DDD tático: agregados</a>
+    <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
+    <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
+    <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
+    <a href="../architecture/06-fitness-functions.html">06 Fitness functions</a>
+    <a href="../testing/07-test-doubles.html">07 Test doubles</a>
+    <a href="../testing/08-property-based.html">08 Property-based testing</a>
+    <a href="../testing/09-mutation-testing.html">09 Mutation testing</a>
+    <a href="../testing/10-contract-testing.html">10 Consumer-driven contract testing</a>
+    <a href="../connectivity/11-state-machine.html">11 Máquina de estados e ACL de status por banco</a>
+    <a href="../connectivity/12-idempotency.html">12 Idempotência e resultado desconhecido</a>
+    <a href="../connectivity/13-webhooks.html">13 Webhooks confiáveis: entrada e saída</a>
+    <a href="../connectivity/14-return-files.html">14 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../connectivity/15-reconciliation.html">15 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../connectivity/16-consent.html">16 Gestão de consentimento (Open Finance)</a>
+    <a href="../connectivity/17-cells.html">17 Cell-based architecture com hot connector e retry storm</a>
+    <a href="../testing/18-deterministic-simulation.html">18 Deterministic simulation testing</a>
+    <a href="../testing/19-load-testing.html">19 Load testing</a>
+    <a href="../architecture/20-event-driven.html">20 Arquitetura orientada a eventos: coreografia e orquestração</a>
+    <a href="../architecture/21-vertical-slices.html">21 Vertical Slice Architecture</a>
+    <a href="../architecture/22-branch-by-abstraction.html">22 Branch by Abstraction</a>
+    <a href="../architecture/23-parallel-run.html">23 Parallel run</a>
+    <a href="../testing/24-characterization.html" aria-current="page">24 Characterization tests</a>
+    <a href="../testing/25-approval-testing.html">25 Approval testing</a>
+    <a href="../testing/26-fuzzing.html">26 Fuzzing</a>
+    <a href="../architecture/27-adr.html">27 Architecture Decision Records</a>
+    <a href="../architecture/28-c4.html">28 Modelo C4</a>
+    <a href="../architecture/29-utility-tree.html">29 Utility tree e ATAM</a>
+    <a href="../architecture/30-event-storming.html">30 Event storming</a>
+    <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
+  </nav>
+  <span class="eyebrow">Arquitetura de software · 24</span>
+  <h1>Characterization tests</h1>
+  <p class="lede">Antes de mexer num legado sem testes, grave o que ele faz hoje, entrada por entrada. Depois, refatore e veja cada diferença como uma decisão, não como um acidente.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Cada cenário da demo, com a saída real</h2>
+  <p class="hint">A demo grava 3.075 entradas do cálculo de frete, compara com uma reescrita limpa e com uma reescrita que preserva o histórico.</p>
+  <div class="sim">
+    <div class="seg" id="cenarios" role="group" aria-label="Cenários"><button data-s="0" aria-pressed="true">Gravar o golden master: o que o legado faz hoje, sem julgamento</button><button data-s="1" aria-pressed="false">Reescrita limpa: o teste de caracterização aponta cada diferença</button><button data-s="2" aria-pressed="false">Reescrita com histórico: o comportamento herdado vira código com nome</button></div>
+    <div id="paineis"><pre class="where" data-p="0" style="">  entradas cobertas: 3075 (pesos de 0,5 a 31 kg × 5 UFs × 5 cupons)
+  exemplo de linha gravada: Entrada[peso=0.75, uf=PR, cupom=null] -&gt; R$ 9,00
+  nada mudou ainda: o golden registra o comportamento atual, inclusive o que parece errado.</pre><pre class="where" data-p="1" style="display:none">    · Entrada[peso=0.5, uf=SP, cupom=frete10] -&gt; legado R$ 3,60, reescrita R$ 4,00
+    · Entrada[peso=0.5, uf=SP, cupom= Frete10 ] -&gt; legado R$ 3,60, reescrita R$ 4,00
+  diferenças entre o legado e a reescrita limpa: 1462 de 3075 entradas
+    desconto escondido na faixa de 3 kg (SP): 10
+    cupom que o legado aceita em qualquer caixa: 1186
+    truncagem do legado × arredondamento da reescrita: 266
+  cada grupo é uma decisão de negócio: manter, corrigir ou documentar. O teste não decide por você.</pre><pre class="where" data-p="2" style="display:none">  diferenças com a reescrita que preserva o histórico: 0
+  o golden continua verde: a reescrita é equivalente ao legado em todas as entradas da grade.
+  o que mudou é a leitura: o desconto e o cupom agora têm nome, e o time pode decidir removê-los depois, com um teste que muda de propósito.</pre></div>
+  </div>
+</section>
+<section aria-labelledby="pb-h">
+  <span class="eyebrow">Código</span>
+  <h2 id="pb-h">Antes e depois, dos arquivos do repositório</h2>
+  <div class="codecol"><span class="file-tag">ANTES · before/FreteLegado.java</span><pre><code>package softwarearchitecture.testing.characterization.before;
+
+/**
+ * O cálculo de frete do sistema antigo. Ninguém sabe mais por que ele faz o que faz, mas as lojas dependem disso.
+ * Tem três comportamentos estranhos que a documentação não menciona.
+ */
+public final class FreteLegado {
+
+    /** Retorna o frete em centavos. Retorna -1 como sinal de "sem entrega" (peso acima do limite). */
+    public long calcular(double peso, String uf, String cupom) {
+        if (peso &gt; 30) return -1;                                        // sentinela, não exceção
+        long porKg = switch (uf) {
+            case "SP" -&gt; 800;
+            case "RJ" -&gt; 900;
+            case "MG" -&gt; 950;
+            default -&gt; 1200;
+        };
+        long frete = (long) (peso * porKg);                              // trunca o peso × tarifa
+        if ("SP".equals(uf) &amp;&amp; peso &gt;= 3 &amp;&amp; peso &lt; 3.5) frete -= 1000;   // desconto que ninguém pediu, na faixa de 3 kg
+        if (cupom != null &amp;&amp; cupom.trim().equalsIgnoreCase("frete10")) { // aceita qualquer caixa e espaços
+            frete = frete * 90 / 100;
+        }
+        return frete;
+    }
+}
+</code></pre></div>
+<div class="codecol"><span class="file-tag">DEPOIS · after/GoldenMaster.java</span><pre><code>    /** A grade de entradas que cobre o domínio: pesos de 0,5 a 31 kg, todas as UFs e cupons de teste. */
+    public static List&lt;Entrada&gt; grade() {
+        List&lt;Entrada&gt; out = new ArrayList&lt;&gt;();
+        String[] ufs = {"SP", "RJ", "MG", "PR", "BA"};
+        String[] cupons = {null, "FRETE10", "frete10", " Frete10 ", "OUTRO"};
+        for (double peso = 0.5; peso &lt;= 31.0; peso += 0.25) {
+            for (String uf : ufs) {
+                for (String cupom : cupons) out.add(new Entrada(peso, uf, cupom));
+            }
+        }
+        return out;
+    }
+</code></pre></div>
+</section>
+<section aria-labelledby="lim-h"><span class="eyebrow">Limites</span><h2 id="lim-h">O que a técnica não resolve sozinha</h2><p>O golden master registra o comportamento atual, inclusive o que parece errado. Ele não diz qual comportamento é o correto. A grade de entradas define o que fica coberto: o que está fora dela continua sem rede. E um golden grande demais tende a ser aprovado sem leitura, o que vira o mesmo problema de não ter teste.</p></section>
+<section aria-labelledby="ent-h"><span class="eyebrow">Entrevista</span><h2 id="ent-h">Perguntas</h2><ol><li>Por que gravar o comportamento antes de corrigi-lo é mais seguro do que corrigir primeiro?</li><li>Como você escolheria as entradas da grade para cobrir o que importa sem gerar milhares de linhas que ninguém lê?</li><li>Quando um golden master deve ser descartado, e quando ele vira um teste de regressão de verdade?</li></ol></section>
+<section aria-labelledby='est-h'><span class='eyebrow'>Arquivos</span><h2 id='est-h'>Onde está o código</h2><ul><li>testing/characterization/CaracterizacaoDemo.java</li><li>testing/characterization/after/Entrada.java</li><li>testing/characterization/after/Frete.java</li><li>testing/characterization/after/FreteComHistorico.java</li><li>testing/characterization/after/GoldenMaster.java</li><li>testing/characterization/before/FreteLegado.java</li></ul></section>
+</main>
+<script>
+(() => {
+  const botoes = document.querySelectorAll("#cenarios [data-s]");
+  const paineis = document.querySelectorAll("#paineis [data-p]");
+  botoes.forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.s;
+    botoes.forEach(x => x.setAttribute("aria-pressed", x === b));
+    paineis.forEach(p => p.style.display = p.dataset.p === k ? "" : "none");
+  }));
+})();
+</script>
+</html>
