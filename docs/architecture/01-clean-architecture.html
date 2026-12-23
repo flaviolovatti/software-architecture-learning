@@ -310,7 +310,7 @@
 <section aria-labelledby="mkt-h">
   <span class="eyebrow">Mercado</span>
   <h2 id="mkt-h">Como o mercado usa</h2>
-  <p>Ninguém precisa do diagrama de anéis para aplicar a ideia. O que o mercado faz é impor a regra de dependência com o build (módulos que não enxergam o framework) e com testes de arquitetura, e manter o domínio em classes simples que o contêiner só monta. O exemplo 26 do design-pattern-learning mostra a mesma regra do ponto de vista de portas e adaptadores; aqui o foco é na separação entre entidades e casos de uso, e em como mantê-la ao longo dos anos.</p>
+  <p>Ninguém precisa do diagrama de anéis para aplicar a ideia. O que o mercado faz é impor a regra de dependência com o build (módulos que não enxergam o framework) e com testes de arquitetura, e manter o domínio em classes simples que o contêiner só monta. O <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/26-ports-and-adapters.html">exemplo 26 do design-pattern-learning</a> mostra a mesma regra do ponto de vista de portas e adaptadores; aqui o foco é na separação entre entidades e casos de uso, e em como mantê-la ao longo dos anos.</p>
   <div class="cases">
     <div class="case"><span class="who">Gradle · Maven · módulos por anel</span><h3>A seta de dependência no build</h3>
       <p><b>Problema:</b> pacotes não impedem que o caso de uso importe o repositório JPA "só desta vez".</p>

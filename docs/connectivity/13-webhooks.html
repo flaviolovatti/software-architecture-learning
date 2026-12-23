@@ -156,7 +156,7 @@
   <path d="M175 265 H132" class="edge-dash" marker-end="url(#ar)"/><text x="153" y="292" text-anchor="middle" class="t-small">desistiu</text>
   <text x="590" y="225" class="t-small">a loja lenta</text><text x="590" y="241" class="t-small">atrasa só o</text><text x="590" y="257" class="t-small">próprio aviso</text>
 </svg>
-</div><figcaption>A requisição do banco termina na inbox. Tudo o que pode demorar, como creditar, avisar a loja ou esperar a loja voltar, acontece depois, fora dela. O processador grava o aviso para a loja na mesma transação do crédito, que é o padrão Outbox do exemplo 42 do design-pattern-learning.</figcaption></figure>
+</div><figcaption>A requisição do banco termina na inbox. Tudo o que pode demorar, como creditar, avisar a loja ou esperar a loja voltar, acontece depois, fora dela. O processador grava o aviso para a loja na mesma transação do crédito, que é o padrão Outbox do <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/42-outbox.html">exemplo 42 do design-pattern-learning</a>.</figcaption></figure>
 </section>
 
 <section aria-labelledby="af-h">
@@ -246,11 +246,11 @@
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
-    <tr><td>Transactional Outbox (exemplo 42 do design-pattern-learning)</td><td>A inbox é o lado de quem recebe: o outbox garante que o evento sai junto com a mudança de estado, e a inbox garante que ele é aplicado uma vez só. O aviso às lojas aqui é um outbox.</td></tr>
-    <tr><td>Exactly-once em mensageria (exemplo 14 do system-design-learning)</td><td>A mesma ideia: a entrega é pelo menos uma vez, e o "exatamente uma vez" é do efeito, obtido com deduplicação pelo id dentro da transação que aplica o efeito.</td></tr>
-    <tr><td>Sistema de pagamentos (exemplo 41 do system-design-learning)</td><td>Lá, o consumidor de webhooks deduplica e só anda para frente. Aqui entram a assinatura, a inbox e o lado de quem envia.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/42-outbox.html">Transactional Outbox (exemplo 42 do design-pattern-learning)</a></td><td>A inbox é o lado de quem recebe: o outbox garante que o evento sai junto com a mudança de estado, e a inbox garante que ele é aplicado uma vez só. O aviso às lojas aqui é um outbox.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (exemplo 14 do system-design-learning)</a></td><td>A mesma ideia: a entrega é pelo menos uma vez, e o "exatamente uma vez" é do efeito, obtido com deduplicação pelo id dentro da transação que aplica o efeito.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (exemplo 41 do system-design-learning)</a></td><td>Lá, o consumidor de webhooks deduplica e só anda para frente. Aqui entram a assinatura, a inbox e o lado de quem envia.</td></tr>
     <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>Notificações de status passam pela inbox e depois pela máquina de estados, que ignora o que chegou atrasado.</td></tr>
-    <tr><td>Retry com backoff e fila com dead-letter (exemplos 08 e 13 do system-design-learning)</td><td>As peças da fila de entregas: espera crescente com jitter e um lugar para o que não deu certo.</td></tr>
+    <tr><td>Retry com backoff e fila com dead-letter (exemplos <a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">08</a> e <a href="https://flaviolovatti.github.io/system-design-learning/messaging/13-dead-letter-queue.html">13</a> do system-design-learning)</td><td>As peças da fila de entregas: espera crescente com jitter e um lugar para o que não deu certo.</td></tr>
   </tbody></table></div>
 </section>
 

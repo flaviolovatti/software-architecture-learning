@@ -206,7 +206,7 @@
 <section aria-labelledby="nb-h">
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
-  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>A regra de dependência é a fitness function estrutural mais comum. A <code>RegraDeDependencia</code> daquele exemplo é uma delas.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>O <code>VerificadorDeModulos</code> é uma fitness function que confere fronteiras e ciclos.</td></tr><tr><td>ArchUnit</td><td>Biblioteca Java que oferece uma linguagem para escrever regras estruturais sobre o bytecode. Aqui fazemos à mão para mostrar o mecanismo.</td></tr><tr><td>Testes de contrato (exemplo 08)</td><td>Cobrem a compatibilidade entre consumidor e fornecedor. A regra de API desta demo é a versão mais simples do mesmo cuidado.</td></tr><tr><td>SLOs (system-design-learning)</td><td>O orçamento de latência desta demo é um SLO conferido antes do merge, em vez de depois do deploy.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Clean Architecture (exemplo 01)</td><td>A regra de dependência é a fitness function estrutural mais comum. A <code>RegraDeDependencia</code> daquele exemplo é uma delas.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>O <code>VerificadorDeModulos</code> é uma fitness function que confere fronteiras e ciclos.</td></tr><tr><td>ArchUnit</td><td>Biblioteca Java que oferece uma linguagem para escrever regras estruturais sobre o bytecode. Aqui fazemos à mão para mostrar o mecanismo.</td></tr><tr><td>Testes de contrato (exemplo 08)</td><td>Cobrem a compatibilidade entre consumidor e fornecedor. A regra de API desta demo é a versão mais simples do mesmo cuidado.</td></tr><tr><td><a href="https://flaviolovatti.github.io/system-design-learning/observability/95-slo-error-budgets.html">SLOs (system-design-learning)</a></td><td>O orçamento de latência desta demo é um SLO conferido antes do merge, em vez de depois do deploy.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">
@@ -227,7 +227,7 @@
     <div class="case"><span class="who">k6 e Gatling · limites de desempenho no CI</span><h3>O orçamento de latência que reprova o merge</h3>
       <p><b>Problema:</b> a latência piora um pouco a cada versão e só se nota em produção.</p>
       <p><b>Escolha:</b> um teste de carga curto no pipeline com limites (p95 abaixo de um valor, erros abaixo de 1%); o processo termina com erro se um limite falhar.</p>
-      <p><b>Por quê:</b> é o orçamento da demo conferido antes do deploy, ligado a um SLO (system-design-learning).</p>
+      <p><b>Por quê:</b> é o orçamento da demo conferido antes do deploy, ligado a um <a href="https://flaviolovatti.github.io/system-design-learning/observability/95-slo-error-budgets.html">SLO (system-design-learning)</a>.</p>
       <p><b>Trade-off:</b> ambientes de CI variam; limites apertados demais geram falhas aleatórias, e o time passa a ignorá-las.</p></div>
     <div class="case"><span class="who">japicmp e Revapi · compatibilidade de API Java</span><h3>A regra de contrato para bibliotecas</h3>
       <p><b>Problema:</b> uma versão menor remove um método público e quebra quem depende da biblioteca.</p>

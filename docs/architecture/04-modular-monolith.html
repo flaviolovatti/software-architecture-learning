@@ -268,7 +268,7 @@
     <div class="case"><span class="who">Spring Modulith · módulos verificados e eventos</span><h3>O verificador e o barramento prontos para Spring Boot</h3>
       <p><b>Problema:</b> fazer em Java o que o exemplo faz à mão: API pública por módulo, interior invisível, fatos entre módulos.</p>
       <p><b>Escolha:</b> pacotes de primeiro nível viram módulos, <code>verify()</code> reprova ciclos e acesso ao interior, e o registro de publicação de eventos guarda cada evento até o ouvinte terminar.</p>
-      <p><b>Por quê:</b> o ouvinte de outro módulo pode falhar sem perder o fato, que é o problema que o outbox resolve entre serviços (exemplo 42 do design-pattern-learning).</p>
+      <p><b>Por quê:</b> o ouvinte de outro módulo pode falhar sem perder o fato, que é o problema que o outbox resolve entre serviços (<a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/42-outbox.html">exemplo 42 do design-pattern-learning</a>).</p>
       <p><b>Trade-off:</b> amarra a convenção de pacotes ao Spring; sem rodar o teste de verificação no build, as fronteiras são só nomes de pasta.</p></div>
     <div class="case"><span class="who">Gradle e Maven · um módulo de build por módulo</span><h3>A fronteira no compilador</h3>
       <p><b>Problema:</b> package-private não chega para proteger subpacotes, e um teste de arquitetura pode ser esquecido.</p>

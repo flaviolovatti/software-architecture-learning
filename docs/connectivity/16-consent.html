@@ -272,7 +272,7 @@
     <tr><td>Contextos e ACL (exemplo 03)</td><td>O acesso aos dados é a ACL entre o modelo da plataforma e o do padrão: os motivos em inglês do Open Finance viram estados do agregado.</td></tr>
     <tr><td>Máquina de estados (exemplo 11)</td><td>Estados terminais e transições que só andam para frente. Um 403 atrasado de um consentimento já revogado não muda nada.</td></tr>
     <tr><td>Webhooks e fila de entregas (exemplo 13)</td><td>Avisar o banco da revogação é uma entrega para fora, com repetição até a confirmação, sem segurar o efeito local.</td></tr>
-    <tr><td>Retry com backoff (exemplo 08 do system-design-learning)</td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (exemplo 08 do system-design-learning)</a></td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
   </tbody></table></div>
 </section>
 
