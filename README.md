@@ -7,9 +7,19 @@ Arquitetura de software e técnicas de teste implementadas em Java puro, sem dep
 - uma **demo executável** (`XxxDemo.java`) que roda os cenários lado a lado e imprime o que acontece;
 - uma **página em `docs/`** com simulador interativo, diagramas, limites da técnica, técnicas vizinhas e perguntas de entrevista.
 
-Nos exemplos deste caderno, as versões antes e depois ficam em subpacotes `before/` e `after/` quando há várias classes por versão, e em classes aninhadas da própria demo quando o exemplo é pequeno. As páginas buscam os trechos de código direto das regiões marcadas nos arquivos Java.
+Nos exemplos deste caderno, as versões antes e depois ficam em subpacotes `before/` e `after/` quando há várias classes por versão, e em classes aninhadas da própria demo quando o exemplo é pequeno. As páginas trazem cópias dos trechos marcados com `// <region>` nos arquivos Java, e o `scripts/check_docs.py` confere que as cópias continuam iguais ao código.
 
 Abra [`docs/index.html`](docs/index.html) no navegador para ver o caderno completo.
+
+## Onde cada tema mora
+
+Este caderno é um de três, e cada um tem o seu recorte:
+
+- [**design-pattern-learning**](https://github.com/flaviolovatti/design-pattern-learning): padrões dentro de um processo, isto é, como organizar classes e objetos (GoF, padrões de aplicação do Fowler, princípios, idiomas, concorrência local, cliente de API e UI).
+- [**software-architecture-learning**](https://github.com/flaviolovatti/software-architecture-learning): decisões e estrutura de um sistema e dos times (estilos, DDD, migração, testes e registros de decisão).
+- [**system-design-learning**](https://github.com/flaviolovatti/system-design-learning): o que acontece entre várias máquinas e em escala (dados, consistência, tráfego e estudos de caso).
+
+Quando um tema aparece em mais de um caderno, ele tem uma casa, onde recebe o tratamento completo. Nos outros fica uma seção curta, com link para a casa.
 
 ## Como rodar
 
@@ -29,6 +39,18 @@ java -jar target/software-architecture-learning-1.0-SNAPSHOT.jar fitness-functio
 ```
 
 Na IDE, abra a pasta como projeto Maven (pelo `pom.xml`) e rode o `main` de qualquer `XxxDemo`.
+
+## Conferindo as páginas
+
+As páginas são HTML estático, e os trechos de código e as saídas que elas mostram são cópias. Um script confere que elas continuam em dia com o código e entre si (Launcher, navegação, índice, README, links, regiões de código e saídas das demos):
+
+```bash
+python3 scripts/check_docs.py          # conferências estáticas
+python3 scripts/check_docs.py --run    # também compila e compara as saídas mostradas com as demos
+scripts/run_all.sh                     # roda todas as demos e falha se alguma der erro
+```
+
+O GitHub Actions roda os três a cada push (`.github/workflows/check.yml`).
 
 ## Exemplos
 
