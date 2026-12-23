@@ -310,7 +310,7 @@ int permite(long agora) {
     }
 }</code></pre></div><div class="codecol"><span class="file-tag">PlataformaEmCelulas.java</span><pre><code><span class="k">private</span> <span class="k">final</span> Map&lt;String, Celula&gt; celulaDaLoja = <span class="k">new</span> LinkedHashMap&lt;&gt;();   <span class="c">// tabela fixa, decidida no cadastro</span>
 
-<span class="k">public</span> PlataformaEmCelulas(SimuladorDeBancos sim, Lojas lojas, int quantas) {
+<span class="k">public</span> PlataformaEmCelulas(SimuladorDeBancos sim, Clientes lojas, int quantas) {
     this.sim = sim;
     <span class="k">for</span> (int i = 0; i &lt; quantas; i++) {
         celulas.add(<span class="k">new</span> Celula(i, quantas, sim, lojas));

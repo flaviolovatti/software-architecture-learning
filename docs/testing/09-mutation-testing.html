@@ -155,7 +155,7 @@
 <section aria-labelledby="nu-h">
   <span class="eyebrow">Limites</span>
   <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
-  <div class="notes"><div class="note warn"><h3>Custo</h3><p>São centenas ou milhares de execuções da suíte. Rode apenas sobre o código alterado no pull request, em testes rápidos, e deixe a rodada completa para a madrugada.</p></div><div class="note warn"><h3>Mutantes equivalentes</h3><p>Alguns defeitos plantados não mudam o comportamento (como `x * 1` virar `x / 1`), e nenhum teste consegue matá-los. Por isso 100% nem sempre é a meta, e o objetivo é um número alto e estável.</p></div><div class="note bad"><h3>Não mede se os testes testam o que importa</h3><p>Um defeito pequeno de operador é só uma amostra dos erros reais. Não pega requisito esquecido nem integração mal feita.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Regras de negócio com condições e limites (preço, frete, elegibilidade, prazos) e código crítico em que cobertura alta já existe e se quer saber se ela vale alguma coisa.</p></div></div>
+  <div class="notes"><div class="note warn"><h3>Custo</h3><p>São centenas ou milhares de execuções da suíte. Rode apenas sobre o código alterado no pull request, em testes rápidos, e deixe a rodada completa para a madrugada.</p></div><div class="note warn"><h3>Mutantes equivalentes</h3><p>Alguns defeitos plantados não mudam o comportamento (como <code>x * 1</code> virar <code>x / 1</code>), e nenhum teste consegue matá-los. Por isso 100% nem sempre é a meta, e o objetivo é um número alto e estável.</p></div><div class="note bad"><h3>Não mede se os testes testam o que importa</h3><p>Um defeito pequeno de operador é só uma amostra dos erros reais. Não pega requisito esquecido nem integração mal feita.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Regras de negócio com condições e limites (preço, frete, elegibilidade, prazos) e código crítico em que cobertura alta já existe e se quer saber se ela vale alguma coisa.</p></div></div>
 </section>
 
 <section aria-labelledby="nb-h">
@@ -262,10 +262,10 @@
     <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre cobertura e pontuação de mutação?</summary><p>A cobertura mede o que foi executado. A pontuação mede o que foi conferido: quantos defeitos plantados algum teste notou.</p></details>
     <details><summary>O que é um mutante sobrevivente?</summary><p>Uma versão com um defeito que passou em toda a suíte. É um teste que falta, ou um mutante equivalente.</p></details>
-    <details><summary>Por que os testes de fronteira matam tantos mutantes?</summary><p>Operadores como `<=` e `>` só se distinguem em cima do valor limite. Um teste em 500 g e outro em 501 g são os únicos que diferenciam `<=` de `<`.</p></details>
+    <details><summary>Por que os testes de fronteira matam tantos mutantes?</summary><p>Operadores como <code>&lt;=</code> e <code>&gt;</code> só se distinguem em cima do valor limite. Um teste em 500 g e outro em 501 g são os únicos que diferenciam <code>&lt;=</code> de <code>&lt;</code>.</p></details>
 
     <h3 class="iv-group">Aprofundamento</h3>
-    <details><summary>O que é um mutante equivalente?</summary><p>Uma alteração que não muda o comportamento, como trocar `x * 1` por `x / 1`. Nenhum teste pode matá-lo, e por isso se descarta ou se aceita na meta.</p></details>
+    <details><summary>O que é um mutante equivalente?</summary><p>Uma alteração que não muda o comportamento, como trocar <code>x * 1</code> por <code>x / 1</code>. Nenhum teste pode matá-lo, e por isso se descarta ou se aceita na meta.</p></details>
     <details><summary>Dá para rodar isso em todo commit?</summary><p>Não em tudo. Rode só sobre as linhas alteradas, com limite de tempo, e deixe a varredura completa para a noite.</p></details>
     <details><summary>Qual pontuação eu devo buscar?</summary><p>Um patamar estável e crescente para o código de negócio crítico, em vez de um número mágico. A conversa útil é sobre cada sobrevivente.</p></details>
     <details><summary>Por que a mutação é feita sobre o bytecode, e não sobre o código-fonte?</summary>
