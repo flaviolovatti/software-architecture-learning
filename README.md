@@ -1,5 +1,7 @@
 # Caderno de Arquitetura de Software e Qualidade
 
+Este é um de três cadernos de estudo. A [Trilha dos três cadernos](https://flaviolovatti.github.io/) diz por onde começar e onde um continua o outro.
+
 Arquitetura de software e técnicas de teste implementadas em Java puro, sem dependências. Cada exemplo tem:
 
 - o **código antes**: o problema acontecendo, sem a técnica;
