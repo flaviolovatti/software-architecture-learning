@@ -59,7 +59,7 @@
   </nav>
   <span class="eyebrow">Arquitetura de software · 20</span>
   <h1>Arquitetura orientada a eventos: coreografia e orquestração</h1>
-  <p class="lede">Um pedido passa por três serviços: o estoque reserva, o pagamento cobra e a entrega despacha. Se a entrega recusa, alguém precisa estornar e devolver a unidade. Na coreografia, cada serviço reage ao evento do anterior e ninguém coordena, então a ordem dos passos e as compensações ficam espalhadas pelas assinaturas. Na orquestração, uma saga manda um comando por vez, espera a resposta e desfaz o que já foi feito. Este exemplo liga os mesmos serviços das duas formas e compara o que cada uma deixa para trás.</p>
+  <p class="lede">Um pedido passa por três serviços: o estoque reserva, o pagamento cobra e a entrega despacha. Se a entrega recusa, alguém precisa estornar e devolver a unidade. Na coreografia, cada serviço reage ao evento do anterior e ninguém coordena, então a ordem dos passos e as compensações ficam espalhadas pelas assinaturas. Na orquestração, uma saga manda um comando por vez, espera a resposta e desfaz o que já foi feito. Este exemplo liga os mesmos serviços das duas formas e compara o que cada uma deixa para trás. A mecânica da saga em si (log do orquestrador, queda do coordenador, isolamento, transação pivô) está no <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga do system-design-learning (15)</a>; aqui o foco é a decisão entre os dois desenhos.</p>
 </header>
 
 <section aria-labelledby="sim-h">
@@ -248,12 +248,13 @@ b.assinar("Entrega", "PagamentoAprovado", m -&gt; {
     }
 }</code></pre></div>
   <p>O preço aparece na queda do pagamento. A saga avisa todos os clientes em até 42 s, e a coreografia leva até 130 s. Mas a saga cancela 191 pedidos que dariam certo se esperassem. Em 162 deles, a cobrança chega quando o pagamento volta e é estornada logo em seguida. Nos outros 29, o estorno chega antes e bloqueia a cobrança. Nenhum cliente fica pagando por pedido não despachado, mas alguns veem a cobrança e o estorno no extrato.</p>
+  <p>O que fazer quando o próprio orquestrador cai, ou quando a compensação também falha, é a parte da saga que este exemplo não cobre. As duas estão no <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga do system-design-learning (15)</a>.</p>
 </section>
 
 <section aria-labelledby="nu-h">
   <span class="eyebrow">Limites</span>
   <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
-  <div class="notes"><div class="note warn"><h3>Coreografia é a escolha certa para avisar</h3><p>Notificações, analytics, busca, cache: quem só quer saber que algo aconteceu deve ouvir um evento, sem ninguém coordenar. A saga deste exemplo publica o resultado justamente para eles.</p></div><div class="note warn"><h3>O orquestrador vira dependência</h3><p>Ele precisa estar no ar, guardar o estado de cada saga sem perder nada e evoluir com cuidado. Uma saga em andamento não pode quebrar porque a versão nova mudou os passos.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Isolamento. Entre a cobrança e o estorno, outro processo pode ver o pedido cobrado. Saga é consistência eventual com compensação, não uma transação distribuída. O que não pode ser visto pela metade precisa de outro desenho.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Um processo com três ou mais passos que podem falhar, compensações que alguém já esqueceu uma vez, ou a pergunta "onde está o pedido?" que ninguém responde sem abrir quatro logs.</p></div></div>
+  <div class="notes"><div class="note warn"><h3>Coreografia é a escolha certa para avisar</h3><p>Notificações, analytics, busca, cache: quem só quer saber que algo aconteceu deve ouvir um evento, sem ninguém coordenar. A saga deste exemplo publica o resultado justamente para eles.</p></div><div class="note warn"><h3>O orquestrador vira dependência</h3><p>Ele precisa estar no ar, guardar o estado de cada saga sem perder nada e evoluir com cuidado. Uma saga em andamento não pode quebrar porque a versão nova mudou os passos.</p></div><div class="note bad"><h3>O que a técnica não resolve</h3><p>Isolamento. Entre a cobrança e o estorno, outro processo pode ver o pedido cobrado. Saga é consistência eventual com compensação, não uma transação distribuída. As formas de conviver com isso (estados intermediários, bloqueio semântico e a ordem dos passos) estão no <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga do system-design-learning (15)</a>.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Um processo com três ou mais passos que podem falhar, compensações que alguém já esqueceu uma vez, ou a pergunta "onde está o pedido?" que ninguém responde sem abrir quatro logs.</p></div></div>
 </section>
 
 <section aria-labelledby="nb-h">
@@ -264,6 +265,7 @@ b.assinar("Entrega", "PagamentoAprovado", m -&gt; {
     <tr><td>Monolito modular (exemplo 04)</td><td>Fatos entre módulos no mesmo processo. Ali, a coreografia funciona bem porque a transação é uma só; aqui, cada serviço tem a sua.</td></tr>
     <tr><td>Máquina de estados (exemplo 11)</td><td>A saga é uma máquina de estados por pedido, com a mesma regra: a resposta que não cabe no estado atual é ignorada, não aplicada.</td></tr>
     <tr><td>Idempotência e webhooks (exemplos 12 e 13)</td><td>A saga repete comandos e o broker entrega pelo menos uma vez, então cada participante precisa ser idempotente. O outbox e o inbox do 13 são o que garante que o evento sai e entra uma vez.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a></td><td>A mecânica completa: o log do orquestrador, a queda no meio, as anomalias por falta de isolamento, a transação pivô e a compensação que falha. Aqui fica a decisão entre coreografia e orquestração; lá, como a saga se mantém de pé.</td></tr>
     <tr><td>Deterministic simulation testing (exemplo 18)</td><td>A demo é uma simulação com semente: atrasos, recusas e a queda são sorteados, e as invariantes (nenhuma unidade presa, nenhum cliente pagando sem entrega) são conferidas no fim.</td></tr>
   </tbody></table></div>
 </section>
@@ -367,13 +369,12 @@ despacho = Workflow.newActivityStub(Despacho.<span class="k">class</span>,
   <div>
     <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre coreografia e orquestração?</summary><p>Na coreografia, cada serviço reage aos eventos dos outros e ninguém coordena. Na orquestração, um coordenador manda comandos e decide o próximo passo pelas respostas. A coreografia acopla menos para avisar. A orquestração deixa o processo visível e as compensações num lugar só.</p></details>
-    <details><summary>O que é uma saga?</summary><p>Uma sequência de transações locais, uma por serviço, em que cada passo tem uma compensação que o desfaz. Se um passo falha, as compensações dos anteriores rodam na ordem inversa. O resultado é consistência eventual, sem transação distribuída.</p></details>
     <details><summary>Evento ou comando: qual a diferença?</summary><p>Um evento diz que algo aconteceu ("EstoqueReservado"), e quem publica não sabe quem ouve. Um comando pede que algo aconteça ("Cobrar") e tem um destinatário. Na saga, o orquestrador manda comandos e os participantes respondem com eventos.</p></details>
 
     <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Por que a saga ignora uma resposta?</summary><p>Porque a resposta pode ser de um comando repetido ou chegar depois do prazo. Ela só vale no passo que a espera. Aplicar qualquer resposta que chegue é o defeito do painel da coreografia, que terminou mostrando "pago" para pedidos despachados.</p></details>
-    <details><summary>O que fazer com um passo que não tem compensação?</summary><p>Deixá-lo para o fim, depois de tudo o que pode falhar, e repeti-lo até dar certo. Na demo, é o despacho. Depois dele, só existe recuperação para frente.</p></details>
-    <details><summary>Saga resolve isolamento?</summary><p>Não. Entre a cobrança e o estorno, o pedido cobrado é visível. As saídas são estados intermediários explícitos ("cobrando", "desfazendo"), um bloqueio semântico como a liberação anotada antes da reserva, e a ordem dos passos, deixando o que é mais difícil de desfazer para depois.</p></details>
+    <details><summary>Quem é dono do fluxo quando cada serviço é de um time?</summary><p>Na orquestração, o time do processo (aqui, pedidos) é dono da saga, e os outros times oferecem comandos estáveis. Mudar a ordem dos passos é mudar um serviço só. Na coreografia, o fluxo não tem dono: ele é a soma das assinaturas, e mudar a ordem exige combinar com todos os times que ouvem aqueles eventos. É a Lei de Conway agindo sobre o desenho.</p></details>
+    <details><summary>Como passar de coreografia para orquestração sem parar a loja?</summary><p>Por partes. Os pedidos novos entram na saga, e os antigos terminam pela coreografia. Os eventos de resultado continuam sendo publicados, porque notificação, analytics e busca dependem deles. Durante a convivência, compare os desfechos das duas formas, como no Parallel Run (exemplo 23), e desligue as assinaturas antigas uma por vez, como no Strangler Fig (exemplo 05).</p></details>
 
     <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>Um passo novo entrou no meio do processo e, meses depois, o estoque não bate. O que aconteceu?</summary>
