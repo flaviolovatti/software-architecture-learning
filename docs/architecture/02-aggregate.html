@@ -2,16 +2,25 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DDD tático: agregados · Arquitetura de software</title>
+<title>DDD tático: fronteira do agregado · Arquitetura de software</title>
 <link rel="stylesheet" href="../assets/caderno.css">
-<style></style>
+<style>
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
+.kpis div { background: var(--bg); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kpis b { font: 600 1.05rem var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kpis span { font-size: 0.75rem; color: var(--muted); }
+.kpis b.s { font-size: 0.82rem; }
+ul.log { list-style: none; padding: 10px 12px; }
+ul.log li + li { margin-top: 4px; }
+table.t td.n, table.t th.n { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+</style>
 <body class="">
 <main>
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">índice</a>
     <a href="../architecture/01-clean-architecture.html">01 Clean Architecture</a>
-    <a href="../architecture/02-aggregate.html" aria-current="page">02 DDD tático: agregados</a>
+    <a href="../architecture/02-aggregate.html" aria-current="page">02 DDD tático: fronteira do agregado</a>
     <a href="../architecture/03-bounded-contexts.html">03 DDD estratégico: contextos e ACL</a>
     <a href="../architecture/04-modular-monolith.html">04 Monolito modular</a>
     <a href="../architecture/05-strangler-fig.html">05 Strangler Fig</a>
@@ -43,289 +52,248 @@
     <a href="../architecture/31-evolutionary.html">31 Arquitetura evolutiva</a>
   </nav>
   <span class="eyebrow">Arquitetura de software · 02</span>
-  <h1>DDD tático: agregados</h1>
-  <p class="lede">Um agregado é um grupo de objetos que muda junto e guarda uma regra que nunca pode quebrar. Só a raiz fica visível de fora, e ela é o único caminho para mudar o estado.</p>
+  <h1>DDD tático: onde traçar a fronteira do agregado</h1>
+  <p class="lede">Um agregado é a unidade que uma transação grava inteira, e tudo o que está dentro dele fica certo a cada gravação. Escolher a fronteira é escolher quais regras ficam certas no instante e quais viram um processo, com política e compensação. O exemplo mede três fronteiras para a venda de ingressos de um show, sob a mesma carga, e registra a escolha num ADR. O código da raiz em si (porta única, referência por id, invariantes conferidas antes de mudar) está no <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/48-aggregate.html">Aggregate do design-pattern-learning (48)</a>.</p>
 </header>
 
 <section aria-labelledby="sim-h">
   <span class="eyebrow">Simulador</span>
-  <h2 id="sim-h">Dois compradores, o último ingresso, e o que cada modelo faz com isso</h2>
-  <p class="hint">Mude quantos já foram vendidos e quanto cada pessoa compra. Em vermelho, o que o modelo anêmico deixa passar.</p>
+  <h2 id="sim-h">Três fronteiras, as mesmas 48 compras, e o que cada uma deixa para depois</h2>
+  <p class="hint">Escolha a fronteira e quantos pedidos chegam no mesmo instante. Cada agregado aceita uma gravação por instante; quem chega depois conflita e volta para a fila. Compare quantos instantes a carga leva, quantos conflitos aparecem e quais regras quebram até a política corrigir.</p>
   <div class="sim" id="sim">
 <div class="toolbar">
-  <div><span class="group-label">Modelo</span>
+  <div><span class="group-label">Agregado</span>
     <div class="seg" id="impl">
-      <button data-impl="before" aria-pressed="true">Anêmico: regra no serviço</button>
-      <button data-impl="after" aria-pressed="false">Agregado com versão</button>
+      <button data-impl="A" aria-pressed="true">A · o show inteiro</button>
+      <button data-impl="B" aria-pressed="false">B · o setor</button>
+      <button data-impl="C" aria-pressed="false">C · o ingresso</button>
     </div></div>
   <div class="controls" style="flex:1">
-    <div class="control"><label for="v">Já vendidos (capacidade 100) <output id="vo"></output></label><input id="v" type="range" min="90" max="99" value="98"></div>
-    <div class="control"><label for="qa">Ana compra <output id="qao"></output></label><input id="qa" type="range" min="1" max="4" value="2"></div>
-    <div class="control"><label for="qb">Bruno compra <output id="qbo"></output></label><input id="qb" type="range" min="1" max="4" value="2"></div>
+    <div class="control"><label for="pr">Pedidos no mesmo instante <output id="pro"></output></label><input id="pr" type="range" min="1" max="8" value="6"></div>
   </div>
 </div>
-<p class="hint">Sequência fixa: Ana lê, Bruno lê, Bruno grava, Ana grava. É o pior caso de duas requisições simultâneas.</p>
 <div class="board">
-  <div class="card"><h3>Linha do tempo <span id="ver"></span></h3><ol id="steps" class="plain" style="max-width:none"></ol></div>
-  <div class="card"><h3>Resultado</h3>
-    <table class="quotes"><tbody id="tab"></tbody></table>
-    <div class="verdict" id="verdict"></div></div>
+  <div class="card"><h3>Onde cada regra fica <span id="nome"></span></h3>
+    <div class="table-wrap"><table class="t rules"><thead><tr><th></th><th>regra</th><th>onde</th></tr></thead><tbody id="regras"></tbody></table></div>
+    <div class="kpis" id="kpis"></div></div>
+  <div class="card"><h3>Os primeiros instantes <span>#pedido e o que houve</span></h3>
+    <ul class="log" id="log"></ul></div>
 </div>
+<div class="card"><h3>As três fronteiras <span><span id="pr2"></span> por instante</span></h3>
+  <div class="table-wrap"><table class="t cmp"><thead><tr><th>agregado</th><th class="n">instantes</th><th class="n">conflitos</th><th class="n">compras com 2+ agregados</th><th class="n">CPFs acima de 4</th><th class="n">meias além da cota</th></tr></thead><tbody id="cmp"></tbody></table></div>
+  <div class="verdict" id="verdict"></div></div>
 </div>
 </section>
 
 <section aria-labelledby="pb-h">
   <span class="eyebrow">O problema</span>
-  <h2 id="pb-h">Antes: a regra mora no serviço e o objeto é só dados</h2>
-  <p><code>EventoAnemico</code> tem getters e setters, e o <code>ServicoDeVendaAnemico</code> faz tudo: lê, confere a capacidade e grava por cima. Dois problemas aparecem juntos.</p>
-  <p>O primeiro é que qualquer outro serviço pode chamar <code>setVendidos</code> e pular a regra. O segundo é que a conferência e a gravação são separadas no tempo: quando duas pessoas chegam juntas, as duas passam na conferência e a última gravação apaga a anterior.</p>
-  <div class="codecol"><span class="file-tag">ANTES · ServicoDeVendaAnemico.java</span><pre><code>/** @param entreLeituraEGravacao simula outra requisição que chega entre a nossa leitura e a nossa gravação */
-<span class="k">public</span> <span class="k">void</span> comprar(<span class="k">String</span> eventoId, <span class="k">int</span> quantidade, Runnable entreLeituraEGravacao) {
-    EventoAnemico evento = ler(eventoId);                                 <span class="c">  // 1. lê</span>
-    <span class="k">if</span> (quantidade &lt; 1 || quantidade &gt; 4) <span class="k">throw</span> <span class="k">new</span> IllegalArgumentException("de 1 a 4 ingressos por compra");
-    <span class="k">if</span> (evento.getVendidos() + quantidade &gt; evento.getCapacidade())       <span class="c">  // 2. confere a regra</span>
-        <span class="k">throw</span> <span class="k">new</span> IllegalStateException("esgotado");
-    entreLeituraEGravacao.run();                                          <span class="c">  // (outra pessoa compra aqui)</span>
-    evento.setVendidos(evento.getVendidos() + quantidade);                <span class="c">  // 3. grava por cima</span>
-    tabela.put(eventoId, evento);
+  <h2 id="pb-h">Antes: o show inteiro num agregado só</h2>
+  <p>O show tem quatro regras. Em três setores (pista 40, cadeira A 30, cadeira B 30), não se vende além do lugar que existe (R1). Cada CPF compra no máximo 4 ingressos no show, somando os setores (R2). A meia-entrada é assegurada em 40% dos ingressos, e acima disso a produtora pode recusar (R3). E um ingresso só pode ser reembolsado até 48 horas antes do show (R4).</p>
+  <p>O primeiro desenho é o mais natural: um <code>Show</code> que conhece setores, compras por CPF e meias, e confere tudo na mesma transação. As regras ficam sempre certas. O preço aparece sob carga: toda compra do show disputa a mesma versão, e de cada instante só uma grava.</p>
+  <div class="codecol"><span class="file-tag">ANTES · Show.java</span><pre><code><span class="k">public</span> <span class="k">void</span> comprar(Compra c) {
+    <span class="k">if</span> (vendidos.getOrDefault(c.setor(), 0) + c.qtd() &gt; capacidade.get(c.setor()))
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R1", "setor " + c.setor() + " sem lugar para " + c.qtd());
+    <span class="k">if</span> (porCpf.getOrDefault(c.cpf(), 0) + c.qtd() &gt; MAXIMO_POR_CPF)
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R2", c.cpf() + " passaria de " + MAXIMO_POR_CPF + " ingressos");
+    <span class="k">if</span> (meias + c.meias() &gt; cotaDeMeia)
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R3", "cota de meia-entrada esgotada");
+    vendidos.merge(c.setor(), c.qtd(), Integer::sum);
+    porCpf.merge(c.cpf(), c.qtd(), Integer::sum);
+    meias += c.meias();
 }</code></pre></div>
+  <p>Na carga da demo (48 pedidos, 6 por instante), o show inteiro leva 33 instantes para atender todo mundo e gera 146 conflitos para 32 vendas. Nenhuma regra quebra, e quase todo comprador vê "tente de novo".</p>
 </section>
 
 <section aria-labelledby="st-h">
   <span class="eyebrow">Estrutura</span>
-  <h2 id="st-h">Uma fronteira de consistência, um caminho de entrada</h2>
+  <h2 id="st-h">Três fronteiras para as mesmas quatro regras</h2>
   <figure><div class="diagram">
-<svg viewBox="0 0 780 330" role="img" aria-label="Agregado Evento com a raiz, o objeto de valor e os eventos; fora dele o serviço e o repositório">
-  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="mk"/></marker></defs>
-  <rect x="270" y="30" width="270" height="200" rx="14" class="box-accent" stroke-dasharray="7 5"/>
-  <text x="285" y="52" class="t-accent">AGREGADO: FRONTEIRA DE CONSISTÊNCIA</text>
-  <rect x="295" y="70" width="220" height="86" rx="10" class="box"/>
-  <text x="405" y="96" text-anchor="middle" class="t-title">Evento</text><text x="405" y="113" text-anchor="middle" class="t-stereo">raiz do agregado</text>
-  <text x="405" y="135" text-anchor="middle" class="t-mono">comprar(Quantidade, comprador)</text>
-  <rect x="295" y="170" width="105" height="40" rx="8" class="box-soft"/><text x="347" y="195" text-anchor="middle" class="t-mono">Quantidade</text>
-  <rect x="412" y="170" width="103" height="40" rx="8" class="box-soft"/><text x="463" y="195" text-anchor="middle" class="t-mono">versão lida</text>
-  <rect x="20" y="70" width="170" height="60" rx="10" class="box-soft"/><text x="105" y="96" text-anchor="middle" class="t-title">ServicoDeVenda</text><text x="105" y="114" text-anchor="middle" class="t-stereo">serviço de aplicação</text>
-  <rect x="20" y="170" width="170" height="60" rx="10" class="box-soft"/><text x="105" y="196" text-anchor="middle" class="t-title">RepositorioDeEventos</text><text x="105" y="214" text-anchor="middle" class="t-stereo">um por agregado, com versão</text>
-  <rect x="600" y="70" width="160" height="60" rx="10" class="box-ok"/><text x="680" y="96" text-anchor="middle" class="t-title">EventoDeDominio</text><text x="680" y="114" text-anchor="middle" class="t-stereo">fatos, no passado</text>
-  <rect x="600" y="170" width="160" height="60" rx="10" class="box-soft"/><text x="680" y="196" text-anchor="middle" class="t-title">Quem reage</text><text x="680" y="214" text-anchor="middle" class="t-stereo">e-mail, relatório, fila</text>
-  <path d="M190 100 H293" class="edge" marker-end="url(#ar)"/><text x="240" y="92" text-anchor="middle" class="t-small">pede</text>
-  <path d="M105 130 V168" class="edge" marker-end="url(#ar)"/><text x="115" y="152" class="t-small">carrega e grava</text>
-  <path d="M190 200 H268" class="edge" marker-end="url(#ar)"/>
-  <path d="M515 100 H598" class="edge-dash" marker-end="url(#ar)"/><text x="556" y="92" text-anchor="middle" class="t-small">gera</text>
-  <path d="M680 130 V168" class="edge-dash" marker-end="url(#ar)"/>
-  <text x="20" y="275" class="t-bad">Só a raiz é acessível de fora: não existe setVendidos().</text>
-  <text x="20" y="297" class="t-ok">Uma transação grava um agregado: a versão detecta quem chegou depois.</text>
+<svg viewBox="0 0 900 340" role="img" aria-labelledby="st-t">
+  <title id="st-t">Três colunas. A: o agregado Show contém R1, R2 e R3; R4 fica na entidade ingresso. B: o agregado Setor contém R1; R2 vira política com compensação e R3 vira consulta a uma projeção, fora da transação. C: o agregado Ingresso contém R4 e garante R1 por construção; R2 e R3 ficam fora, e comprar vários ingressos grava vários agregados</title>
+  <text x="20" y="26" class="t-accent">A · O SHOW INTEIRO</text>
+  <rect x="20" y="40" width="270" height="150" rx="12" class="box-accent" stroke-dasharray="7 5"/>
+  <text x="34" y="62" class="t-title">Show</text>
+  <text x="34" y="86" class="t-small">R1 lugar no setor</text>
+  <text x="34" y="104" class="t-small">R2 até 4 por CPF</text>
+  <text x="34" y="122" class="t-small">R3 cota de meia</text>
+  <rect x="34" y="138" width="242" height="38" rx="8" class="box-soft"/><text x="46" y="161" class="t-small">ingresso (entidade): R4 reembolso</text>
+  <text x="20" y="214" class="t-ok">tudo certo no instante</text>
+  <text x="20" y="234" class="t-bad">1 gravação por instante no show</text>
+
+  <text x="315" y="26" class="t-accent">B · O SETOR</text>
+  <rect x="315" y="40" width="270" height="110" rx="12" class="box-accent" stroke-dasharray="7 5"/>
+  <text x="329" y="62" class="t-title">Setor</text>
+  <text x="329" y="86" class="t-small">R1 lugar no setor</text>
+  <rect x="329" y="100" width="242" height="38" rx="8" class="box-soft"/><text x="341" y="123" class="t-small">ingresso (entidade): R4 reembolso</text>
+  <rect x="315" y="160" width="130" height="58" rx="8" class="box"/><text x="327" y="182" class="t-small">R2 política</text><text x="327" y="200" class="t-small">+ compensação</text>
+  <rect x="455" y="160" width="130" height="58" rx="8" class="box"/><text x="467" y="182" class="t-small">R3 projeção</text><text x="467" y="200" class="t-small">fecha a cota</text>
+  <text x="315" y="242" class="t-ok">1 gravação por instante em cada setor</text>
+  <text x="315" y="262" class="t-bad">R2 e R3 corrigidos depois</text>
+
+  <text x="610" y="26" class="t-accent">C · O INGRESSO</text>
+  <rect x="610" y="40" width="270" height="110" rx="12" class="box-accent" stroke-dasharray="7 5"/>
+  <text x="624" y="62" class="t-title">Ingresso</text>
+  <text x="624" y="86" class="t-small">R1 por construção: só existem 100</text>
+  <text x="624" y="104" class="t-small">R4 reembolso</text>
+  <text x="624" y="130" class="t-mono">pista#1 … cadeira B#30</text>
+  <rect x="610" y="160" width="130" height="58" rx="8" class="box"/><text x="622" y="182" class="t-small">R2 política</text><text x="622" y="200" class="t-small">+ compensação</text>
+  <rect x="750" y="160" width="130" height="58" rx="8" class="box"/><text x="762" y="182" class="t-small">R3 projeção</text><text x="762" y="200" class="t-small">fecha a cota</text>
+  <text x="610" y="242" class="t-ok">quase nenhum conflito</text>
+  <text x="610" y="262" class="t-bad">comprar 3 = gravar 3 agregados</text>
+
+  <text x="20" y="306" class="t-small">Tracejado: o que uma transação grava inteiro e confere a cada gravação. Fora dele, a regra é conferida por uma leitura que pode estar atrasada,</text>
+  <text x="20" y="324" class="t-small">e o que passar é corrigido por uma política. A fronteira decide quanto de cada um.</text>
 </svg>
-</div><figcaption>A linha tracejada é o agregado. Fora dela só se conhece a raiz <code>Evento</code>. O repositório carrega e grava o agregado inteiro e confere a versão, e o serviço de aplicação não tem regra de negócio.</figcaption></figure>
+</div><figcaption>A fronteira não sai do diagrama de tabelas nem da tela: sai da pergunta "esta regra pode ficar errada por um instante, e quanto custa desfazer?". R1 não pode (alguém fica sem lugar na porta). R2 e R3 podem, se houver quem corrija. R4 é de um ingresso só e não disputa com ninguém, então cabe em qualquer desenho.</figcaption></figure>
 </section>
 
 <section aria-labelledby="af-h">
   <span class="eyebrow">Depois</span>
-  <h2 id="af-h">Depois: a raiz protege a regra e o repositório protege a versão</h2>
-  <p><code>Evento.comprar</code> é o único jeito de aumentar os vendidos, e já decide se cabe. <code>Quantidade</code> é um objeto de valor que nasce válido. Cada compra acumula um fato de domínio, que só é publicado depois de gravar.</p>
-  <p>O repositório compara a versão lida com a versão gravada. Se alguém gravou antes, o conflito volta ao serviço, que relê o agregado e deixa a regra decidir de novo.</p>
-  <div class="split"><div class="codecol"><span class="file-tag">Evento.java</span><pre><code>/**
- * Raiz do agregado. Guarda a regra "nunca vender mais do que a capacidade" e é o único caminho
- * para mudar o número de vendidos: não existe setVendidos().
- */
-<span class="k">public</span> <span class="k">final</span> <span class="k">class</span> Evento {
+  <h2 id="af-h">Depois: o setor como agregado, e o resto como política</h2>
+  <p><code>Setor</code> guarda só R1. É a única regra que precisa estar certa no instante e que olha para um setor só. Duas compras em setores diferentes gravam agregados diferentes e não conflitam mais.</p>
+  <p>R2 e R3 olham para o show inteiro, então saem da transação. O serviço consulta uma projeção (ingressos por CPF, meias vendidas) que só vê o que foi gravado até o instante anterior. As três compras do primeiro cambista, em setores diferentes e no mesmo instante, passam todas: cada uma leu a projeção ainda vazia. A política de limite por CPF lê as compras gravadas, na ordem, e devolve as que passaram do limite, para cancelar e reembolsar.</p>
+  <div class="split"><div class="codecol"><span class="file-tag">Setor.java</span><pre><code><span class="k">public</span> <span class="k">void</span> comprar(Compra c) {
+    <span class="k">if</span> (vendidos + c.qtd() &gt; capacidade)
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R1", "setor " + nome + " sem lugar para " + c.qtd());
+    vendidos += c.qtd();
+}
 
-    <span class="k">private</span> <span class="k">final</span> <span class="k">String</span> id;
-    <span class="k">private</span> <span class="k">final</span> <span class="k">int</span> capacidade;
-    <span class="k">private</span> <span class="k">int</span> vendidos;
-    <span class="k">private</span> <span class="k">final</span> <span class="k">int</span> versaoLida;                                 <span class="c">  // para a checagem otimista no repositório</span>
-    <span class="k">private</span> <span class="k">final</span> List&lt;EventoDeDominio&gt; pendentes = <span class="k">new</span> ArrayList&lt;&gt;();
-
-    <span class="k">private</span> Evento(<span class="k">String</span> id, <span class="k">int</span> capacidade, <span class="k">int</span> vendidos, <span class="k">int</span> versaoLida) {
-        <span class="k">this</span>.id = id;
-        <span class="k">this</span>.capacidade = capacidade;
-        <span class="k">this</span>.vendidos = vendidos;
-        <span class="k">this</span>.versaoLida = versaoLida;
-    }
-
-    <span class="k">public</span> <span class="k">static</span> Evento novo(<span class="k">String</span> id, <span class="k">int</span> capacidade, <span class="k">int</span> vendidos) {
-        <span class="k">return</span> <span class="k">new</span> Evento(id, capacidade, vendidos, 0);
-    }
-
-    <span class="k">public</span> <span class="k">void</span> comprar(Quantidade quantidade, <span class="k">String</span> comprador) {
-        <span class="k">if</span> (vendidos + quantidade.valor() &gt; capacidade)
-            <span class="k">throw</span> <span class="k">new</span> IllegalStateException("só restam " + (capacidade - vendidos) + " ingresso(s)");
-        vendidos += quantidade.valor();
-        pendentes.add(<span class="k">new</span> EventoDeDominio.IngressosVendidos(id, comprador, quantidade.valor()));
-        <span class="k">if</span> (vendidos == capacidade) pendentes.add(<span class="k">new</span> EventoDeDominio.EventoEsgotado(id));
-    }
-
-    <span class="k">public</span> <span class="k">String</span> id() { <span class="k">return</span> id; }
-    <span class="k">public</span> <span class="k">int</span> vendidos() { <span class="k">return</span> vendidos; }
-    <span class="k">public</span> <span class="k">int</span> capacidade() { <span class="k">return</span> capacidade; }
-    <span class="k">int</span> versaoLida() { <span class="k">return</span> versaoLida; }
-
-    /** Entrega os fatos acumulados e esvazia a lista; quem chama publica depois de gravar. */
-    List&lt;EventoDeDominio&gt; retirarEventos() {
-        List&lt;EventoDeDominio&gt; copia = List.copyOf(pendentes);
-        pendentes.clear();
-        <span class="k">return</span> copia;
-    }
-
-    Evento reconstituir(<span class="k">int</span> versao) {
-        <span class="k">return</span> <span class="k">new</span> Evento(id, capacidade, vendidos, versao);
-    }
-}</code></pre></div><div class="codecol"><span class="file-tag">RepositorioDeEventos.java</span><pre><code>/** Grava só se ninguém gravou antes; devolve os fatos para publicar depois do commit. */
-<span class="k">public</span> List&lt;EventoDeDominio&gt; salvar(Evento e) {
-    <span class="k">if</span> (versoes.get(e.id()) != e.versaoLida()) <span class="k">throw</span> <span class="k">new</span> ConflitoDeVersao(e.id());
-    <span class="k">int</span> nova = e.versaoLida() + 1;
-    List&lt;EventoDeDominio&gt; fatos = e.retirarEventos();
-    tabela.put(e.id(), e.reconstituir(nova));
-    versoes.put(e.id(), nova);
-    <span class="k">return</span> fatos;
-}</code></pre></div><div class="codecol"><span class="file-tag">ServicoDeVenda.java</span><pre><code><span class="k">public</span> <span class="k">void</span> comprar(<span class="k">String</span> eventoId, <span class="k">String</span> comprador, <span class="k">int</span> quantidade, Runnable entreLeituraEGravacao) {
-    Runnable passo = entreLeituraEGravacao;
-    <span class="k">for</span> (<span class="k">int</span> tentativa = 1; ; tentativa++) {
-        Evento evento = repositorio.buscar(eventoId);                   <span class="c">  // lê, já com a versão</span>
-        evento.comprar(<span class="k">new</span> Quantidade(quantidade), comprador);          <span class="c">  // a regra roda no agregado</span>
-        passo.run();                                                    <span class="c">  // (outra pessoa compra aqui, na 1ª tentativa)</span>
-        passo = () -&gt; { };
-        <span class="k">try</span> {
-            repositorio.salvar(evento).forEach(publicador);             <span class="c">  // grava e só então publica</span>
-            <span class="k">return</span>;
-        } <span class="k">catch</span> (ConflitoDeVersao e) {
-            <span class="k">if</span> (tentativa == 3) <span class="k">throw</span> e;                                <span class="c">  // 2ª leitura já vê o estado novo</span>
+<span class="c">/** A compensação da política de limite por CPF devolve os lugares ao setor. */</span>
+<span class="k">public</span> <span class="k">void</span> cancelar(Compra c) {
+    vendidos -= c.qtd();
+}</code></pre><span class="file-tag">Simulacao.java · serviço do candidato B</span><pre><code><span class="k">public</span> Plano planejar(Compra c, Projecao lida) {
+    <span class="k">if</span> (lida.porCpf(c.cpf()) + c.qtd() &gt; Show.MAXIMO_POR_CPF)          <span class="c">// R2 pela projeção: pode estar atrasada</span>
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R2", c.cpf() + " passaria de " + Show.MAXIMO_POR_CPF + " ingressos");
+    <span class="k">if</span> (lida.meias() + c.meias() &gt; Carga.cotaDeMeia())                 <span class="c">// R3 também</span>
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R3", "cota de meia-entrada esgotada");
+    Setor s = foto.get(c.setor()).copia();
+    s.comprar(c);                                                       <span class="c">// R1 dentro do agregado</span>
+    <span class="k">return</span> <span class="k">new</span> Plano(Set.of("setor:" + c.setor()), () -&gt; vivos.put(c.setor(), s));
+}</code></pre></div><div class="codecol"><span class="file-tag">LimitePorCpf.java</span><pre><code><span class="k">public</span> List&lt;Compra&gt; excedentes(List&lt;Compra&gt; gravadas) {
+    Map&lt;String, Integer&gt; porCpf = <span class="k">new</span> HashMap&lt;&gt;();
+    List&lt;Compra&gt; cancelar = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (Compra c : gravadas) {
+        <span class="k">int</span> depois = porCpf.getOrDefault(c.cpf(), 0) + c.qtd();
+        <span class="k">if</span> (depois &gt; maximo) {
+            cancelar.add(c);                    <span class="c">// a compra que passou do limite sai inteira</span>
+        } <span class="k">else</span> {
+            porCpf.put(c.cpf(), depois);
         }
     }
+    <span class="k">return</span> cancelar;
+}</code></pre><span class="file-tag">Ingresso.java · candidato C</span><pre><code><span class="k">public</span> <span class="k">void</span> vender(String cpf, <span class="k">boolean</span> meia) {
+    <span class="k">if</span> (this.cpf != null)
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R1", "ingresso " + id + " já vendido");
+    this.cpf = cpf;
+    this.meia = meia;
+}
+
+<span class="k">public</span> <span class="k">void</span> reembolsar(LocalDateTime agora, LocalDateTime inicioDoShow) {
+    <span class="k">if</span> (agora.isAfter(inicioDoShow.minusHours(48)))
+        <span class="k">throw</span> <span class="k">new</span> RegraViolada("R4", "reembolso só até 48 h antes do show");
+    this.cpf = null;
+    this.meia = false;
 }</code></pre></div></div>
+  <p>O candidato C leva a fronteira ao mínimo: cada ingresso é um agregado, R1 vale por construção (só existem 100) e R4 mora no próprio ingresso. Quase nada conflita. Só que comprar 3 ingressos juntos passa a gravar 3 agregados na mesma transação, e a regra "uma transação, um agregado" volta pela porta dos fundos: 28 das 35 compras da carga fazem isso. Com lugar marcado (cadeira numerada), C costuma ser o desenho certo. Na pista, os ingressos são iguais entre si, e escolher "qual deles" vira a disputa.</p>
 </section>
 
-<section aria-labelledby="md-h">
-  <span class="eyebrow">Java moderno</span>
-  <h2 id="md-h">Fatos como records selados</h2>
-  <p>Os eventos de domínio são <code>record</code>s dentro de uma interface <code>sealed</code>. Quem reage escreve um <code>switch</code> sem <code>default</code>: se um tipo novo de fato for criado, o compilador mostra todos os handlers que precisam tratá-lo.</p>
-  <div class="codecol"><span class="file-tag">EventoDeDominio.java</span><pre><code>/** Fatos que aconteceram no domínio, no passado. Records selados: o compilador confere o <span class="k">switch</span> dos handlers. */
-<span class="k">public</span> <span class="k">sealed</span> <span class="k">interface</span> EventoDeDominio {
-
-    <span class="k">record</span> IngressosVendidos(<span class="k">String</span> eventoId, <span class="k">String</span> comprador, <span class="k">int</span> quantidade) <span class="k">implements</span> EventoDeDominio {
-    }
-
-    <span class="k">record</span> EventoEsgotado(<span class="k">String</span> eventoId) <span class="k">implements</span> EventoDeDominio {
-    }
-
-    /** Um handler que reage a cada tipo de fato; esquecer um tipo é erro de compilação. */
-    <span class="k">static</span> <span class="k">String</span> descrever(EventoDeDominio e) {
-        <span class="k">return</span> <span class="k">switch</span> (e) {
-            <span class="k">case</span> IngressosVendidos v -&gt; v.comprador() + " comprou " + v.quantidade() + " ingresso(s)";
-            <span class="k">case</span> EventoEsgotado x -&gt; "o evento " + x.eventoId() + " esgotou";
-        };
-    }
-}</code></pre></div>
+<section aria-labelledby="dec-h">
+  <span class="eyebrow">Decisão</span>
+  <h2 id="dec-h">A escolha registrada, com o que foi medido</h2>
+  <p>A fronteira é uma decisão de arquitetura com prazo de validade: vale para esta carga e para estas regras. O registro segue o formato curto do <a href="../architecture/27-adr.html">ADR (exemplo 27)</a>, com os números da carga de teste e a condição para revisitar.</p>
+  <pre class="where">ADR 014 · Fronteira do agregado na venda de ingressos
+Status: aceita
+Contexto: 4 regras (R1 a R4). Só R1 e R4 precisam estar certas no instante; R4 não disputa com ninguém.
+Decisão: agregado = Setor (R1 na transação). Ingresso é entidade de Setor e guarda R4.
+         R2 por política com compensação (cancelar e reembolsar o excesso).
+         R3 por projeção; aceito estourar a cota em até 1 instante de vendas.
+Medido na carga de teste: 30 conflitos em B contra 146 em A; 2 compra(s) compensada(s); 1 meia(s) acima da cota.
+Rejeitadas: A (33 rodadas para 48 pedidos, conflito em tudo); C (28 de 35 compras com 2+ agregados por transação).
+Revisitar se: estourar a cota de meia deixar de ser aceitável (R3 passa a precisar do instante),
+              ou um setor sozinho virar ponto de disputa (show da virada: fila por setor ou reserva com prazo).</pre>
+  <p>Se o show virar o show da virada, com dezenas de milhares no mesmo segundo, nem o setor aguenta: a contenção num agregado só é o assunto do <a href="https://flaviolovatti.github.io/system-design-learning/casestudies/42-ticket-booking.html">Ticket booking do system-design-learning (42)</a>, com reserva de lugar com prazo e fila por evento. A versão que detecta quem chegou atrasado é o <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/49-optimistic-offline-lock.html">Optimistic Offline Lock do design-pattern-learning (49)</a>.</p>
 </section>
 
 <section aria-labelledby="nu-h">
   <span class="eyebrow">Limites</span>
   <h2 id="nu-h">Quando não usar, e o que isto não resolve</h2>
-  <div class="notes"><div class="note warn"><h3>CRUD sem regra</h3><p>Um cadastro de contatos não tem invariante para proteger. Um agregado ali só acrescenta cerimônia sobre um registro com getters e setters.</p></div><div class="note warn"><h3>Agregados grandes demais</h3><p>Se o agregado carrega milhares de objetos, toda gravação trava e conflita com todas as outras. Prefira agregados pequenos que se referem uns aos outros por id.</p></div><div class="note bad"><h3>O que o padrão não resolve</h3><p>Uma regra que atravessa dois agregados (por exemplo, o saldo de um cliente e o estoque de um evento) não fica protegida por uma transação só. Aí entram consistência eventual, saga e compensação.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Existe um número ou um estado que nunca pode ficar errado (capacidade, saldo, estoque, ciclo de vida) e mais de um caminho de código consegue mexer nele.</p></div></div>
+  <div class="notes"><div class="note warn"><h3>CRUD sem regra</h3><p>Um cadastro de contatos não tem invariante para proteger. Um agregado ali só acrescenta cerimônia sobre um registro com getters e setters.</p></div><div class="note warn"><h3>Agregados grandes demais</h3><p>Se o agregado carrega milhares de objetos, toda gravação trava e conflita com todas as outras. Prefira agregados pequenos que se referem uns aos outros por id.</p></div><div class="note bad"><h3>Regra eventual é um processo</h3><p>Tirar R2 da transação não a apaga: ela vira uma política que alguém mantém, uma compensação que precisa dar certo e um reembolso que o cliente vê. Se ninguém for dono desse processo, a regra simplesmente deixou de existir.</p></div><div class="note warn"><h3>A carga muda a resposta</h3><p>Com 1 pedido por instante, as três fronteiras empatam e o show inteiro é o desenho mais simples. A medida só vale para a carga que você espera; por isso o ADR diz quando revisitar.</p></div><div class="note ok"><h3>Sinal de que vale a pena</h3><p>Existe um número ou um estado que nunca pode ficar errado (capacidade, saldo, estoque, ciclo de vida) e mais de um caminho de código consegue mexer nele.</p></div></div>
 </section>
 
 <section aria-labelledby="nb-h">
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
-  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Repository (exemplo 24 do design-pattern-learning)</td><td>O repositório de um agregado carrega e grava o conjunto inteiro, e é onde a versão é conferida.</td></tr><tr><td>Locking otimista e pessimista</td><td>A versão desta demo é locking otimista: ninguém espera, e quem chega atrasado relê. O pessimista trava a linha e serve quando o conflito é frequente.</td></tr><tr><td>Event Sourcing (system-design-learning)</td><td>Guarda os fatos como fonte da verdade em vez do estado atual. Aqui os fatos são só um aviso para quem quiser reagir.</td></tr><tr><td>Saga (system-design-learning)</td><td>É o caminho quando a regra atravessa agregados ou serviços e uma transação só não basta.</td></tr><tr><td>Bounded context (exemplo 03)</td><td>Define em que parte do sistema este modelo e esta linguagem valem.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/48-aggregate.html">Aggregate (design-pattern-learning, 48)</a></td><td>O código da raiz: porta única, referência por id, invariantes conferidas antes de mudar. Aqui a pergunta vem antes: o que fica dentro.</td></tr><tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/49-optimistic-offline-lock.html">Optimistic Offline Lock (design-pattern-learning, 49)</a></td><td>A versão que detecta quem chegou atrasado. Os conflitos da carga são ela funcionando; a fronteira decide quantos são.</td></tr><tr><td><a href="../architecture/30-event-storming.html">Event storming (exemplo 30)</a></td><td>Onde os agregados aparecem pela primeira vez, ao lado dos comandos e das regras. Esta página decide a fronteira que lá ficou desenhada.</td></tr><tr><td><a href="../architecture/27-adr.html">ADR (exemplo 27)</a></td><td>O formato do registro da decisão, com contexto, alternativas rejeitadas e quando revisitar.</td></tr><tr><td><a href="../architecture/03-bounded-contexts.html">Bounded context (exemplo 03)</a></td><td>Define em que parte do sistema este modelo e esta linguagem valem.</td></tr><tr><td><a href="../architecture/20-event-driven.html">Coreografia e orquestração (exemplo 20)</a></td><td>As políticas de R2 e R3 são reações a fatos. Quando atravessam serviços, viram coreografia ou saga.</td></tr><tr><td><a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e Event Sourcing (system-design-learning, 16)</a></td><td>A projeção por CPF é um modelo de leitura alimentado pelos fatos de venda, atrasado por construção.</td></tr><tr><td><a href="https://flaviolovatti.github.io/system-design-learning/casestudies/42-ticket-booking.html">Ticket booking (system-design-learning, 42)</a></td><td>O mesmo show, com dezenas de milhares no mesmo segundo: reserva com prazo, fila por evento e o agregado quente.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">
   <span class="eyebrow">Mercado</span>
   <h2 id="mkt-h">Como o mercado usa</h2>
-  <p>A ideia é a mesma em todo lugar: uma unidade de consistência, gravada inteira, com uma versão que detecta quem chegou atrasado. O que muda é onde a versão mora (coluna, atributo, stream de eventos) e como os fatos saem depois da gravação.</p>
+  <p>A pergunta é a mesma em todo lugar: qual regra precisa da transação e qual aguenta uma correção depois. O que muda é quem responde (o negócio, numa oficina, ou o banco, pela unidade atômica que oferece) e como a correção é feita.</p>
   <div class="cases">
     <div class="case"><span class="who">Vaughn Vernon · Effective Aggregate Design (2011)</span><h3>As quatro regras que todo mundo cita</h3>
       <p><b>Problema:</b> equipes que liam o livro de Evans e criavam agregados enormes, um por tela, que travavam a cada gravação.</p>
       <p><b>Escolha:</b> modelar só invariantes verdadeiras dentro da fronteira, manter agregados pequenos, referenciar outros agregados por id e usar consistência eventual fora da fronteira.</p>
-      <p><b>Por quê:</b> cada regra a mais dentro do agregado é mais uma razão para duas transações conflitarem, como Ana e Bruno no cenário 1.</p>
-      <p><b>Trade-off:</b> com agregados pequenos, regras entre eles deixam de ser imediatas. "Saldo do cliente e estoque do evento" vira processo com compensação, não um <code>if</code>.</p></div>
-    <div class="case"><span class="who">JPA e Hibernate · @Version</span><h3>A versão da demo, numa anotação</h3>
-      <p><b>Problema:</b> o mesmo "lost update" do cenário 1, em qualquer aplicação com banco relacional.</p>
-      <p><b>Escolha:</b> um campo <code>@Version</code> na raiz. O Hibernate escreve <code>UPDATE ... WHERE id = ? AND version = ?</code> e, se nenhuma linha muda, lança <code>OptimisticLockException</code> (no Spring, <code>ObjectOptimisticLockingFailureException</code>).</p>
-      <p><b>Por quê:</b> é o <code>salvar</code> do <code>RepositorioDeEventos</code>, feito pelo banco e sem trava durante a leitura.</p>
-      <p><b>Trade-off:</b> a versão protege a linha da raiz. Mudar um filho mapeado como entidade própria (<code>mappedBy</code>) não incrementa a versão da raiz, e <code>UPDATE</code>s em lote em JPQL passam por cima dela.</p></div>
-    <div class="case"><span class="who">Spring Data · AbstractAggregateRoot</span><h3>Eventos de domínio publicados no save()</h3>
-      <p><b>Problema:</b> publicar <code>IngressosVendidos</code> sem que o agregado conheça e-mail, relatório ou fila.</p>
-      <p><b>Escolha:</b> o agregado chama <code>registerEvent(...)</code>; o repositório publica os eventos quando <code>save()</code> é chamado, e o listener com <code>@TransactionalEventListener</code> roda depois do commit.</p>
-      <p><b>Por quê:</b> é o <code>retirarEventos()</code> da demo, com a garantia de não anunciar uma venda que deu conflito.</p>
-      <p><b>Trade-off:</b> os eventos ficam em memória. Se o processo cair entre o commit e o listener, o evento se perde; quando não pode se perder, use outbox (exemplo 42 do design-pattern-learning).</p></div>
-    <div class="case"><span class="who">Axon e EventStoreDB · event sourcing</span><h3>A versão é a posição no stream</h3>
-      <p><b>Problema:</b> guardar o histórico completo de cada agregado e ainda detectar escritas concorrentes.</p>
-      <p><b>Escolha:</b> o agregado é reconstruído a partir dos seus eventos, e o append declara a revisão esperada do stream. Se outro comando gravou antes, o append falha.</p>
-      <p><b>Por quê:</b> o conflito é detectado do mesmo jeito da demo, e o histórico vira fonte da verdade em vez de um aviso.</p>
-      <p><b>Trade-off:</b> streams longos pedem snapshots, e eventos antigos precisam ser lidos para sempre, o que obriga a versionar o esquema (exemplo 81 do system-design-learning).</p></div>
+      <p><b>Por quê:</b> cada regra a mais dentro do agregado é mais uma razão para duas transações conflitarem, como as 146 do show inteiro na carga da demo.</p>
+      <p><b>Trade-off:</b> com agregados pequenos, regras entre eles deixam de ser imediatas. O limite por CPF vira processo com compensação, não um <code>if</code>.</p></div>
+    <div class="case"><span class="who">Event storming · Alberto Brandolini</span><h3>A fronteira sai da conversa sobre regras</h3>
+      <p><b>Problema:</b> agregados desenhados a partir das tabelas que já existem, e não das regras que o negócio precisa proteger.</p>
+      <p><b>Escolha:</b> na oficina, cada comando é posto ao lado da regra que ele precisa respeitar; o agregado é o que decide aquele comando, e a pergunta "isto pode ficar errado por um minuto?" vai para quem conhece o negócio.</p>
+      <p><b>Por quê:</b> a última coluna do inventário do cenário 1 é uma resposta de negócio, não de banco.</p>
+      <p><b>Trade-off:</b> a oficina desenha candidatos; o tamanho certo só aparece medindo, como no cenário 2.</p></div>
     <div class="case"><span class="who">Amazon DynamoDB · escrita condicional</span><h3>Agregado como um item, versão como atributo</h3>
       <p><b>Problema:</b> um banco sem transações longas nem <code>SELECT ... FOR UPDATE</code>, com muito tráfego no mesmo item.</p>
       <p><b>Escolha:</b> o agregado inteiro num item (ou em itens com a mesma chave de partição), e um <code>ConditionExpression</code> sobre o atributo de versão. O Enhanced Client faz isso com <code>@DynamoDbVersionAttribute</code>.</p>
       <p><b>Por quê:</b> a fronteira do agregado coincide com a unidade atômica do banco, então não é preciso transação entre itens.</p>
       <p><b>Trade-off:</b> um agregado muito disputado vira partição quente. O limite de vazão por partição aparece antes do limite de conflitos.</p></div>
+    <div class="case"><span class="who">Venda de ingressos e e-commerce · reserva com prazo</span><h3>Um agregado a mais, com relógio</h3>
+      <p><b>Problema:</b> o comprador escolhe o lugar, mas paga minutos depois; travar o setor esse tempo todo para a venda.</p>
+      <p><b>Escolha:</b> uma reserva é um agregado próprio, com prazo; a compra confirma a reserva, e a reserva vencida devolve o lugar.</p>
+      <p><b>Por quê:</b> R1 continua certa no instante (a reserva ocupa o lugar), e a transação longa vira duas curtas.</p>
+      <p><b>Trade-off:</b> lugares presos em reservas que não viram compra; o prazo e a fila de liberação passam a ser parâmetros do negócio.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="cfg-h">
   <span class="eyebrow">Ferramentas</span>
   <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
-  <p>Os parâmetros abaixo mudam diretamente o que a demo mostra: quem detecta o conflito, quando os fatos são publicados e o que acontece no retry. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p>Os parâmetros abaixo decidem onde a fronteira de fato fica no banco: o que uma versão, uma trava ou uma transação cobre. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
   <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
   <div class="table-wrap"><table class="t cfg">
     <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
     <tbody>
-      <tr><td>JPA / Hibernate</td><td class="param"><code>@Version</code> (<code>int</code>, <code>long</code> ou timestamp)</td><td>o <code>UPDATE</code> confere e incrementa a versão; zero linhas afetadas vira <code>OptimisticLockException</code></td><td>sem versão: o último a gravar vence</td><td>mudar só um filho mapeado com <code>mappedBy</code> não incrementa a versão da raiz; duas compras alterando filhos diferentes passam sem conflito</td></tr>
-      <tr><td>JPA</td><td class="param"><code>LockModeType.OPTIMISTIC_FORCE_INCREMENT</code></td><td>incrementa a versão da raiz mesmo que só os filhos tenham mudado</td><td>—</td><td>esquecer de usar no caminho que mexe só nos filhos, que é exatamente onde a invariante quebra</td></tr>
-      <tr><td>JPA</td><td class="param"><code>LockModeType.PESSIMISTIC_WRITE</code> · hint <code>jakarta.persistence.lock.timeout</code></td><td><code>SELECT ... FOR UPDATE</code>: o segundo comprador espera em vez de conflitar</td><td>timeout do banco</td><td>segurar a trava enquanto chama um gateway de pagamento; a fila de espera vira a falha</td></tr>
-      <tr><td>Spring Retry</td><td class="param"><code>@Retryable(retryFor = ObjectOptimisticLockingFailureException.class, maxAttempts = 3)</code></td><td>reexecuta o comando quando a versão conflita</td><td>3 tentativas</td><td>o retry precisa ficar <em>fora</em> da transação: dentro dela, a nova tentativa reusa a entidade velha e conflita de novo</td></tr>
-      <tr><td>Spring Data</td><td class="param"><code>AbstractAggregateRoot.registerEvent</code> · <code>@DomainEvents</code></td><td>eventos registrados na raiz são publicados quando o repositório grava</td><td>—</td><td>só publica em <code>save()</code>/<code>saveAll()</code>; uma alteração gravada pelo dirty checking, sem chamar <code>save()</code>, não publica nada</td></tr>
-      <tr><td>Spring</td><td class="param"><code>@TransactionalEventListener(phase = ...)</code></td><td>quando o listener roda em relação ao commit</td><td><code>AFTER_COMMIT</code></td><td>o listener que grava no banco em <code>AFTER_COMMIT</code> não tem transação ativa; use <code>@Transactional(propagation = REQUIRES_NEW)</code> nele</td></tr>
-      <tr><td>Spring Boot</td><td class="param"><code>spring.jpa.open-in-view</code></td><td>mantém a sessão aberta até a resposta HTTP, permitindo lazy loading no controller</td><td><code>true</code> (com aviso no log)</td><td>o controller navega de um agregado para outro pela associação e lê fora da fronteira; desligue e carregue o que a tela precisa</td></tr>
-      <tr><td>PostgreSQL</td><td class="param"><code>default_transaction_isolation</code></td><td>nível de isolamento das transações</td><td><code>read committed</code></td><td>em <code>read committed</code>, ler, calcular e gravar sem versão é o cenário 1; em <code>repeatable read</code>, o mesmo cruzamento gera erro de serialização, que também precisa de retry</td></tr>
-      <tr><td>DynamoDB</td><td class="param"><code>@DynamoDbVersionAttribute</code> · <code>ConditionExpression</code></td><td>grava só se a versão do item for a lida</td><td>—</td><td>tratar <code>ConditionalCheckFailedException</code> como erro 500 em vez de conflito que relê e reaplica a regra</td></tr>
-      <tr><td>EventStoreDB / Axon</td><td class="param">revisão esperada no append do stream</td><td>o append falha se outro comando gravou eventos antes</td><td>depende do cliente</td><td>usar "qualquer revisão" para "simplificar" e desligar, sem perceber, a detecção de conflito</td></tr>
+      <tr><td>JPA / Hibernate</td><td class="param"><code>@Version</code> na raiz</td><td>a versão cobre a linha da raiz: é ela que marca a fronteira no banco</td><td>sem versão: o último a gravar vence</td><td>pôr a versão no <code>Show</code> e os setores como filhos: o candidato A, com o conflito em tudo</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>SELECT ... FOR UPDATE</code> na linha do setor</td><td>serializa as compras de um setor, sem conflito e sem retry</td><td>—</td><td>travar a linha do show "para garantir" o limite por CPF e voltar a uma fila só</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>default_transaction_isolation</code> = <code>serializable</code></td><td>o banco detecta a regra entre agregados (R2) como erro de serialização</td><td><code>read committed</code></td><td>trocar o desenho por isolamento: os erros de serialização viram os conflitos do show inteiro, e todos precisam de retry</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>TransactWriteItems</code></td><td>grava vários itens de uma vez, tudo ou nada</td><td>até 100 itens</td><td>o candidato C com transação de vários ingressos: mais caro, mais conflito, e o limite chega</td></tr>
+      <tr><td>Kafka</td><td class="param">chave da mensagem = id do agregado</td><td>comandos do mesmo setor vão para a mesma partição, em ordem, um consumidor por vez</td><td>sem chave: partições distribuídas sem afinidade</td><td>usar o id do show como chave e serializar o show inteiro numa partição</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@TransactionalEventListener(phase = AFTER_COMMIT)</code></td><td>a política de R2 roda só depois que a venda gravou</td><td><code>AFTER_COMMIT</code></td><td>rodar a política dentro da transação da venda e trazer R2 de volta para a fronteira, sem a proteção</td></tr>
     </tbody>
   </table></div>
 </section>
 
 <section aria-labelledby="jpa-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="jpa-h">O agregado com JPA e Spring, na prática</h2>
+  <h2 id="jpa-h">R1 numa linha, R2 depois do commit, na prática</h2>
   <div class="split">
     <div class="codecol">
-      <span class="file-tag">Evento.java · raiz com versão e eventos</span>
-<pre><span class="k">@Entity</span>
-<span class="k">class</span> Evento <span class="k">extends</span> AbstractAggregateRoot&lt;Evento&gt; {
-  <span class="k">@Id</span> String id;
-  <span class="k">int</span> capacidade;
-  <span class="k">int</span> vendidos;
-<span class="hl">  <span class="k">@Version</span> <span class="k">int</span> versao;</span>
-
-  <span class="c">// sem setVendidos: só o método de negócio muda o estado</span>
-  <span class="k">void</span> comprar(String comprador, Quantidade q) {
-    <span class="k">if</span> (vendidos + q.valor() &gt; capacidade)
-      <span class="k">throw new</span> RegraViolada(<span class="c">"só restam "</span> + (capacidade - vendidos));
-    vendidos += q.valor();
-<span class="hl">    registerEvent(<span class="k">new</span> IngressosVendidos(id, comprador, q.valor()));</span>
-    <span class="k">if</span> (vendidos == capacidade) registerEvent(<span class="k">new</span> EventoEsgotado(id));
-  }
-}</pre>
+      <span class="file-tag">SetorRepository · R1 num UPDATE condicional</span>
+<pre><span class="k">@Modifying</span>
+<span class="k">@Query</span>("""
+  update Setor s set s.vendidos = s.vendidos + :qtd
+<span class="hl">   where s.id = :setor and s.vendidos + :qtd &lt;= s.capacidade</span>""")
+<span class="k">int</span> reservar(String setor, <span class="k">int</span> qtd);   <span class="c">// 0 linhas = sem lugar</span></pre>
+      <p class="hint">Quando a regra do agregado cabe numa linha, o banco a confere sem carregar o objeto e sem conflito de versão. O preço é que a regra passa a morar no SQL; se o setor ganhar outra regra, ela volta para a raiz.</p>
     </div>
     <div class="codecol">
-      <span class="file-tag">ServicoDeVenda.java · retry fora da transação</span>
-<pre><span class="k">@Service</span>
-<span class="k">class</span> ServicoDeVenda {
-  <span class="k">private final</span> EventoRepository repositorio;   <span class="c">// JpaRepository&lt;Evento, String&gt;</span>
-  <span class="k">private final</span> TransactionTemplate transacao;
-
-<span class="hl">  <span class="k">@Retryable</span>(retryFor = ObjectOptimisticLockingFailureException.<span class="k">class</span>,</span>
-<span class="hl">             maxAttempts = 3, backoff = <span class="k">@Backoff</span>(delay = 10, maxDelay = 50))</span>
-  <span class="k">public void</span> comprar(String eventoId, String comprador, <span class="k">int</span> qtd) {
-    transacao.executeWithoutResult(s -&gt; {
-      Evento e = repositorio.findById(eventoId).orElseThrow();
-      e.comprar(comprador, <span class="k">new</span> Quantidade(qtd));
-      repositorio.save(e);   <span class="c">// confere a versão e publica os eventos</span>
-    });
-  }
+      <span class="file-tag">LimitePorCpfListener · R2 depois do commit</span>
+<pre><span class="k">@TransactionalEventListener</span>(phase = AFTER_COMMIT)
+<span class="k">void</span> aoVender(IngressosVendidos e) {
+  List&lt;Compra&gt; doCpf = compras.doShowPorCpf(e.showId(), e.cpf());   <span class="c">// em ordem de gravação</span>
+<span class="hl">  politica.excedentes(doCpf)</span>
+<span class="hl">      .forEach(c -&gt; comandos.send(<span class="k">new</span> CancelarCompra(c.id(), "limite por CPF")));</span>
 }</pre>
-      <p class="hint">Cada tentativa abre uma transação nova e relê o evento, como a Ana no cenário 2. O listener do e-mail usa <code>@TransactionalEventListener</code> e só roda se o commit passar.</p>
+      <p class="hint">Dois listeners do mesmo cambista podem rodar ao mesmo tempo. Por isso a política devolve <em>quais</em> compras saem, numa ordem fixa, e o cancelamento é idempotente pelo id: os dois pedem para cancelar a mesma compra, e ela sai uma vez só.</p>
     </div>
   </div>
 </section>
@@ -335,11 +303,10 @@
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
     <div class="note"><h3>Meça a taxa de conflitos</h3><p>Conte as exceções de versão por tipo de agregado. Conflito raro é o lock otimista funcionando; conflito frequente diz que o agregado é grande demais ou que muita gente disputa o mesmo, e retry não resolve isso.</p></div>
-    <div class="note"><h3>Retry limitado, com jitter, do comando inteiro</h3><p>A nova tentativa precisa reler e reaplicar a regra, não regravar o objeto antigo com a versão nova. Poucas tentativas e espera aleatória, ou os mesmos compradores conflitam de novo no mesmo milissegundo.</p></div>
-    <div class="note"><h3>Agregado quente pede outro desenho</h3><p>Num show com 50 mil pessoas no mesmo segundo, um único <code>Evento</code> com versão vira fila. Divida o estoque (por setor, por lote de ingressos) ou serialize os comandos por agregado numa fila, como no exemplo 42 do system-design-learning.</p></div>
-    <div class="note"><h3>Fatos saem depois do commit</h3><p>E-mail, relatório e integração reagem a eventos publicados só depois da gravação. Se o evento não pode se perder numa queda, grave-o na mesma transação (outbox) em vez de confiar na memória.</p></div>
+    <div class="note"><h3>Meça o que ficou eventual</h3><p>Compras compensadas por dia, estouro da cota de meia por show, atraso da projeção. São os números que o ADR prometeu aceitar; quando crescem, a fronteira precisa ser revista.</p></div>
+    <div class="note"><h3>Compensação com dono</h3><p>O cancelamento do excesso precisa ser idempotente, ter prazo (antes de o ingresso ser usado) e avisar o cliente. Uma compensação que falha em silêncio é a regra quebrada para sempre.</p></div>
+    <div class="note"><h3>Agregado quente pede outro desenho</h3><p>Num show com 50 mil pessoas no mesmo segundo, um único setor com versão vira fila. Divida o estoque (por lote de ingressos), serialize os comandos por agregado numa fila ou reserve com prazo, como no <a href="https://flaviolovatti.github.io/system-design-learning/casestudies/42-ticket-booking.html">Ticket booking do system-design-learning (42)</a>.</p></div>
     <div class="note"><h3>Carregue o agregado inteiro, e só ele</h3><p>O repositório devolve a raiz com o que a regra precisa. Telas que precisam de dados de vários agregados usam uma consulta própria de leitura, não navegação pelas associações.</p></div>
-    <div class="note"><h3>A entidade não é o contrato da API</h3><p>Serializar o agregado direto na resposta expõe <code>versao</code> e campos internos e prende o modelo ao JSON. Use DTOs na fronteira (exemplo 31 do design-pattern-learning), e devolva a versão só quando o cliente precisar dela para editar.</p></div>
   </div>
 </section>
 
@@ -349,32 +316,27 @@
   <div>
     <h3 class="iv-group">Básicas</h3>
     <details><summary>O que é um agregado?</summary><p>Um grupo de objetos tratado como unidade para mudanças de dados. Tem uma raiz, que é o único ponto de entrada, e uma fronteira de consistência: tudo que está dentro respeita as regras a cada gravação.</p></details>
-    <details><summary>Entidade ou objeto de valor?</summary><p>Entidade tem identidade e muda ao longo do tempo (o evento é o mesmo mesmo com vendidos diferentes). Objeto de valor é definido pelos seus valores, é imutável e substituível (uma quantidade de 2 é igual a qualquer outra quantidade de 2).</p></details>
-    <details><summary>Por que não existe setVendidos?</summary><p>Porque o setter permite pular a regra. Com um método de negócio (<code>comprar</code>), a regra é a única forma de mudar o estado, e o nome do método diz a intenção.</p></details>
+    <details><summary>Como você decide o tamanho de um agregado?</summary><p>Pela invariante, não pela tela nem pelo diagrama de tabelas. Fica junto só o que precisa estar certo <em>no mesmo instante</em> (capacidade e vendidos). O resto se refere por id e se ajusta depois. Se duas regras raramente mudam juntas mas vivem no mesmo agregado, elas vão conflitar à toa.</p></details>
+    <details><summary>Posso gravar dois agregados na mesma transação?</summary><p>Dá para fazer, mas costuma ser sinal de que a fronteira está errada. A recomendação é uma transação por agregado e consistência eventual entre eles.</p></details>
 
     <h3 class="iv-group">Aprofundamento</h3>
-    <details><summary>Como lidar com dois comprando ao mesmo tempo?</summary><p>Com uma versão no agregado: quem grava com uma versão velha recebe um conflito e relê. O retry reaplica a regra no estado atual, em vez de sobrescrever.</p></details>
-    <details><summary>Para que servem eventos de domínio?</summary><p>Para contar o que aconteceu sem o agregado conhecer quem se interessa: e-mail, relatório, outro contexto. São publicados depois da gravação, para não anunciar algo que acabou não acontecendo.</p></details>
-    <details><summary>Posso gravar dois agregados na mesma transação?</summary><p>Dá para fazer, mas costuma ser sinal de que a fronteira está errada. A recomendação é uma transação por agregado e consistência eventual entre eles.</p></details>
-    <details><summary>Como você decide o tamanho de um agregado?</summary><p>Pela invariante, não pela tela nem pelo diagrama de tabelas. Fica junto só o que precisa estar certo <em>no mesmo instante</em> (capacidade e vendidos). O resto se refere por id e se ajusta depois. Se duas regras raramente mudam juntas mas vivem no mesmo agregado, elas vão conflitar à toa.</p></details>
+    <details><summary>Uma regra olha para vários agregados. Quais são as saídas?</summary><p>Quatro. Aumentar a fronteira até caber a regra (o show inteiro: certo, mas conflita em tudo). Tirar a regra da transação e corrigir depois com uma política (o limite por CPF). Dar à regra um agregado próprio e pequeno, gravado numa segunda transação (um contador de meias por show). Ou reservar antes e confirmar depois. A escolha depende de quanto custa a regra ficar errada por um instante.</p></details>
+    <details><summary>Quem decide se uma regra pode ser corrigida depois?</summary><p>O negócio, com números na mão. A pergunta é "o que acontece se ela quebrar por um minuto, e quanto custa desfazer?". Um cambista com 6 ingressos se cancela e reembolsa; alguém sem lugar na porta do show não tem desfazer. A arquitetura mede o custo de cada fronteira e registra a escolha.</p></details>
+    <details><summary>Por que não fazer cada ingresso um agregado?</summary><p>Com lugar marcado, costuma ser o desenho certo: R1 vale por construção e quase nada conflita. Mas uma compra de vários ingressos passa a gravar vários agregados juntos, e na pista, onde os ingressos são iguais, escolher "qual deles" vira a disputa. Na carga da demo, 28 de 35 compras gravaram mais de um agregado.</p></details>
 
     <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>Show da virada: 50 mil pessoas tentando comprar no mesmo segundo, e 90% das gravações dão conflito. E agora?</summary>
       <p>O agregado virou ponto de contenção. Opções: dividir o estoque em agregados menores (setores, lotes de 500 ingressos), serializar os comandos do evento numa fila com um consumidor por partição, ou reservar com prazo e confirmar depois.</p>
       <p class="fu"><b>Follow-up:</b> "Dividir em lotes não deixa sobrar ingresso num lote enquanto outro esgotou?" Deixa, e é o preço. Um processo de rebalanceamento move a sobra, e a tela mostra "últimos ingressos" em vez de um número exato.</p>
       <p class="pit"><b>Erro comum:</b> aumentar o número de retries, que só multiplica a carga no banco.</p></details>
-    <details><summary>O cliente recebeu o e-mail de confirmação, mas a compra dele deu conflito e não foi gravada. Como isso acontece?</summary>
-      <p>O e-mail foi disparado antes do commit: um <code>@EventListener</code> comum roda dentro da transação, no momento da publicação. Com <code>@TransactionalEventListener</code> (fase <code>AFTER_COMMIT</code>), ele só roda se a gravação passar.</p>
-      <p class="fu"><b>Follow-up:</b> "E se o processo cair logo depois do commit?" O evento em memória se perde e o e-mail não sai. Se isso importa, a solução é outbox: o fato é gravado na mesma transação e enviado depois por outro processo.</p>
-      <p class="pit"><b>Erro comum:</b> chamar o serviço de e-mail dentro do método <code>comprar</code> do agregado.</p></details>
-    <details><summary>Temos <code>@Version</code> na raiz, mas dois atendentes alteraram itens diferentes do mesmo pedido e a soma passou do limite. Por quê?</summary>
-      <p>Os itens são entidades próprias, mapeadas com <code>mappedBy</code>; alterar um item gera <code>UPDATE</code> só na tabela de itens, e a versão da raiz não muda. As duas transações passam.</p>
-      <p class="fu"><b>Follow-up:</b> "Como corrigir?" Fazer toda mudança passar pela raiz e forçar o incremento da versão dela (<code>OPTIMISTIC_FORCE_INCREMENT</code>), ou guardar na raiz o valor que a invariante protege.</p>
-      <p class="pit"><b>Erro comum:</b> ter um <code>ItemRepository</code> público, que permite alterar o filho sem passar pela raiz.</p></details>
-    <details><summary>Colocamos <code>@Retryable</code> e o conflito continua aparecendo em todas as tentativas. O que está errado?</summary>
-      <p>Provavelmente o retry está dentro da mesma transação, ou a entidade foi carregada antes do método com retry. Cada tentativa grava o mesmo objeto, com a mesma versão velha, e conflita de novo.</p>
-      <p class="fu"><b>Follow-up:</b> "Onde fica a transação então?" Dentro do retry: cada tentativa abre uma transação, lê o agregado, aplica a regra e grava.</p>
-      <p class="pit"><b>Erro comum:</b> colocar <code>@Retryable</code> e <code>@Transactional</code> no mesmo método sem conferir a ordem dos proxies.</p></details>
+    <details><summary>O relatório mostra um CPF com 6 ingressos. É bug?</summary>
+      <p>Depende do que o ADR decidiu. Com a fronteira no setor, é o comportamento esperado entre a venda e a política: duas compras em setores diferentes passaram juntas. O bug seria a compensação não acontecer, ou acontecer tarde demais.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o negócio disser que 6 não pode existir nem por um segundo?" Então R2 precisa do instante: o limite ganha um agregado próprio por CPF e show, gravado antes do setor, ou a fronteira volta a crescer.</p>
+      <p class="pit"><b>Erro comum:</b> pôr um <code>SELECT</code> do CPF dentro da transação do setor. A leitura é de outro agregado, não é protegida pela versão do setor, e o cambista continua passando.</p></details>
+    <details><summary>A política de limite por CPF cancelou duas compras do cambista em vez de uma. O que aconteceu?</summary>
+      <p>Duas execuções da política rodaram ao mesmo tempo (uma por venda), e cada uma decidiu cancelar "a compra mais recente" com uma visão diferente das compras.</p>
+      <p class="fu"><b>Follow-up:</b> "Como evitar?" A política decide sobre a lista completa, numa ordem fixa (a de gravação), e o cancelamento é idempotente pelo id da compra. Execuções repetidas chegam à mesma resposta.</p>
+      <p class="pit"><b>Erro comum:</b> compensar com "cancele a última", sem dizer qual.</p></details>
   </div>
 </section>
 
@@ -384,78 +346,220 @@
   <pre class="where">./mvnw -q compile exec:java -Dexec.args=2
 ./mvnw -q compile exec:java -Dexec.args=aggregate</pre>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/softwarearchitecture/architecture/aggregate/AggregateDemo.java</code> e clique em Run. No terminal, use um dos comandos acima.</p>
-  <p class="hint">Cenários: modelo anêmico, agregado, invariantes e eventos. Saída real da demo:</p>
-  <pre class="where">====================================================================
-1. Modelo anêmico: dois compradores, restam 2 ingressos, vendem-se 4
-====================================================================
-  ingressos entregues: 4 → de fato 102 vendidos para capacidade 100
-  o contador do banco diz 100: a gravação da Ana sobrescreveu a do Bruno e ninguém recebeu erro.
+  <p class="hint">Cenários: o inventário das quatro regras; as três fronteiras sob a mesma carga; a fronteira no setor com a política e a compensação; e a decisão registrada como ADR. Saída real da demo:</p>
+  <pre class="where">===========================================================
+1. As regras do show, e quando cada uma precisa estar certa
+===========================================================
+  show: {pista=40, cadeira A=30, cadeira B=30} · 100 lugares · cota de meia 40 (40%)
+       regra                              olha para                se quebrar                             precisa estar certa
+  R1   lugar no setor                     um setor                 alguém sem lugar na porta              no instante
+  R2   no máximo 4 ingressos por CPF      todos os setores do CPF  cambista com 6; cancela e reembolsa    pode corrigir depois
+  R3   cota de meia-entrada (40%)         o show inteiro           desconto a mais para a produtora       pode corrigir depois
+  R4   reembolso até 48 h antes           um ingresso              reembolso indevido                     no instante, sem disputa
+  R4 no ingresso: pedido em 30/12 12:00 para o show de 31/12 22:00 → reembolso só até 48 h antes do show
+  A fronteira não sai do diagrama de tabelas: sai desta última coluna.
 
-==================================================================
-2. Agregado com versão: o mesmo cruzamento termina de forma segura
-==================================================================
-  Ana tentou gravar com leitura velha, o conflito foi detectado e ela releu: só restam 0 ingresso(s)
-  vendidos = 100 de 100
-  fato publicado: Bruno comprou 3 ingresso(s)
-  fato publicado: o evento show esgotou
+=============================================================
+2. Três fronteiras, a mesma carga: 48 pedidos, 6 por instante
+=============================================================
+  agregado           na transação  rodadas conflitos  vendas ingressos recusas            transações c/ 2+ agregados
+  A · o show inteiro R1 R2 R3           33       146      32        83 {R1=5, R2=2, R3=9} 0
+  B · o setor        R1                 13        30      33        83 {R1=1, R3=14}      0
+  C · o ingresso     R1 R4               9         5      35        87 {R1=2, R3=11}      28
 
-===================================================================
-3. As regras moram no objeto: não há caminho para o estado inválido
-===================================================================
-  Quantidade(5) → de 1 a 4 ingressos por compra
-  comprar 3 com 8 de 10 → só restam 2 ingresso(s)
-  comprar 2 → vendidos = 10 de 10 (setVendidos não existe, só comprar)
+── Regras quebradas ao fim da carga, antes de qualquer correção 
+  A · o show inteiro R2: nenhum CPF acima de 4              R3: 40 meias para cota de 40
+  B · o setor        R2: {cambista-1=6, cambista-2=6}       R3: 41 meias para cota de 40
+  C · o ingresso     R2: {cambista-1=6, cambista-2=6}       R3: 43 meias para cota de 40
+  A confere tudo e por isso grava uma compra por instante: 146 conflitos para 32 vendas.
+  C quase não conflita, mas 28 de 35 compras gravam mais de um agregado na mesma transação.
 
-==========================================================================
-4. Eventos de domínio: o agregado conta o que aconteceu, quem quiser reage
-==========================================================================
-  Davi comprou 3 ingresso(s)                                   IngressosVendidos[eventoId=peça, comprador=Davi, quantidade=3]
-  Eva comprou 1 ingresso(s)                                    IngressosVendidos[eventoId=peça, comprador=Eva, quantidade=1]
-  o evento peça esgotou                                        EventoEsgotado[eventoId=peça]</pre>
+=================================================================
+3. Fronteira no setor: o que fica fora da transação vira política
+=================================================================
+
+── R2 · limite por CPF: a política lê as compras gravadas e compensa 
+  compra #5 de cambista-1 (2 em cadeira B) cancelada e reembolsada
+  compra #21 de cambista-2 (3 em pista) cancelada e reembolsada
+  depois da compensação: maior quantidade por CPF = 4
+
+── R3 · cota de meia: a projeção fecha a cota, com atraso de um instante 
+  41 meias gravadas para cota de 40: 1 acima, vendida(s) no mesmo instante em setores diferentes
+  no instante seguinte a projeção já vê a cota cheia e recusa: 14 pedidos de meia recusados por R3
+  Nada disso foi de graça: é um processo (política, compensação, reembolso) no lugar de um if.
+
+=================================
+4. A decisão, registrada como ADR
+=================================
+  ADR 014 · Fronteira do agregado na venda de ingressos
+  Status: aceita
+  Contexto: 4 regras (R1 a R4). Só R1 e R4 precisam estar certas no instante; R4 não disputa com ninguém.
+  Decisão: agregado = Setor (R1 na transação). Ingresso é entidade de Setor e guarda R4.
+           R2 por política com compensação (cancelar e reembolsar o excesso).
+           R3 por projeção; aceito estourar a cota em até 1 instante de vendas.
+  Medido na carga de teste: 30 conflitos em B contra 146 em A; 2 compra(s) compensada(s); 1 meia(s) acima da cota.
+  Rejeitadas: A (33 rodadas para 48 pedidos, conflito em tudo); C (28 de 35 compras com 2+ agregados por transação).
+  Revisitar se: estourar a cota de meia deixar de ser aceitável (R3 passa a precisar do instante),
+                ou um setor sozinho virar ponto de disputa (show da virada: fila por setor ou reserva com prazo).</pre>
 </section>
 </main>
 <script>
-
 (() => {
-  const $ = id => document.getElementById(id);
-  let impl = "before";
-  const CAP = 100;
-  function run() {
-    const v0 = +$("v").value, qa = +$("qa").value, qb = +$("qb").value;
-    $("vo").textContent = v0; $("qao").textContent = qa; $("qbo").textContent = qb;
-    document.querySelectorAll("[data-impl]").forEach(b => b.setAttribute("aria-pressed", b.dataset.impl === impl));
-    const steps = []; let delivered = 0;
-    let db = { v: v0, ver: 0 };
-    const readA = { ...db }, readB = { ...db };
-    steps.push("Ana lê: " + readA.v + " vendidos" + (impl === "after" ? ", versão " + readA.ver : ""));
-    const okA = readA.v + qa <= CAP;
-    steps.push(okA ? "Ana confere a regra: cabe (" + readA.v + " + " + qa + " ≤ 100)" : "Ana confere a regra: esgotado, recusa");
-    steps.push("Bruno lê: " + readB.v + " vendidos" + (impl === "after" ? ", versão " + readB.ver : ""));
-    const okB = readB.v + qb <= CAP;
-    steps.push(okB ? "Bruno confere a regra: cabe (" + readB.v + " + " + qb + " ≤ 100)" : "Bruno confere a regra: esgotado, recusa");
-    if (okB) { db = { v: readB.v + qb, ver: db.ver + 1 }; delivered += qb; steps.push("Bruno grava: " + db.v + " vendidos" + (impl === "after" ? ", versão " + db.ver : "")); }
-    if (okA) {
-      if (impl === "before") { db = { v: readA.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana grava por cima: " + db.v + " vendidos (sem saber do Bruno)"); }
-      else if (readA.ver !== db.ver) {
-        steps.push("Ana tenta gravar: versão " + readA.ver + " ≠ " + db.ver + ", conflito, ela relê");
-        if (db.v + qa <= CAP) { db = { v: db.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana confere de novo: cabe, grava " + db.v); }
-        else steps.push("Ana confere de novo: restam " + (CAP - db.v) + ", recusa a compra");
-      } else { db = { v: readA.v + qa, ver: db.ver + 1 }; delivered += qa; steps.push("Ana grava: " + db.v); }
-    }
-    $("steps").innerHTML = steps.map(s => "<li>" + s + "</li>").join("");
-    const real = v0 + delivered;
-    $("tab").innerHTML = [["Ingressos entregues", delivered], ["Vendidos de fato", real], ["Contador no banco", db.v], ["Capacidade", CAP]]
-      .map(([k, n]) => "<tr><td>" + k + "</td><td class='n'>" + n + "</td></tr>").join("");
-    const over = real > CAP, lost = db.v !== real;
-    const v = $("verdict");
-    if (over || lost) { v.className = "verdict bad"; v.textContent = "💥 " + (over ? "Venderam " + (real - CAP) + " ingresso(s) a mais do que existem. " : "") + (lost ? "O contador perdeu uma venda." : ""); }
-    else { v.className = "verdict ok"; v.textContent = "✓ O contador bate com os ingressos entregues e a capacidade foi respeitada."; }
-    $("ver").textContent = impl === "after" ? "com versão" : "sem versão";
-  }
-  document.querySelectorAll("[data-impl]").forEach(b => b.addEventListener("click", () => { impl = b.dataset.impl; run(); }));
-  ["v", "qa", "qb"].forEach(i => $(i).addEventListener("input", run));
-  run();
-})();
+  // A mesma carga e as mesmas regras de Carga.java e Simulacao.java.
+  const SETORES = [['pista', 40], ['cadeira A', 30], ['cadeira B', 30]];
+  const NOMES = SETORES.map(s => s[0]);
+  const CAP = Object.fromEntries(SETORES);
+  const COTA = 40, MAX = 4;
 
+  function pedidos() {
+    const out = [];
+    for (let n = 1; n <= 48; n++) {
+      let qtd = 1 + (n * 5) % 4, meias = (n % 2 === 0 || n % 3 === 0) ? qtd : 0, cpf = 'cpf-' + n;
+      if (n >= 3 && n <= 5) { cpf = 'cambista-1'; qtd = 2; meias = 0; }
+      if (n === 20 || n === 21) { cpf = 'cambista-2'; qtd = 3; meias = 0; }
+      out.push({ n, cpf, setor: NOMES[n % 3], qtd, meias });
+    }
+    return out;
+  }
+
+  class Recusa { constructor(regra) { this.regra = regra; } }
+  const regraFora = (c, lida) => {
+    if ((lida.porCpf[c.cpf] || 0) + c.qtd > MAX) throw new Recusa('R2');
+    if (lida.meias + c.meias > COTA) throw new Recusa('R3');
+  };
+
+  function porShow() {
+    let vivo = { vendidos: {}, porCpf: {}, meias: 0 }, foto;
+    const copia = s => ({ vendidos: { ...s.vendidos }, porCpf: { ...s.porCpf }, meias: s.meias });
+    return {
+      fotografar() { foto = copia(vivo); },
+      planejar(c) {
+        const s = copia(foto);
+        if ((s.vendidos[c.setor] || 0) + c.qtd > CAP[c.setor]) throw new Recusa('R1');
+        if ((s.porCpf[c.cpf] || 0) + c.qtd > MAX) throw new Recusa('R2');
+        if (s.meias + c.meias > COTA) throw new Recusa('R3');
+        s.vendidos[c.setor] = (s.vendidos[c.setor] || 0) + c.qtd;
+        s.porCpf[c.cpf] = (s.porCpf[c.cpf] || 0) + c.qtd;
+        s.meias += c.meias;
+        return { agregados: ['show'], gravar: () => { vivo = s; } };
+      }
+    };
+  }
+
+  function porSetor() {
+    const vivos = Object.fromEntries(SETORES.map(([n]) => [n, 0])); let foto;
+    return {
+      fotografar() { foto = { ...vivos }; },
+      planejar(c, lida) {
+        regraFora(c, lida);
+        if (foto[c.setor] + c.qtd > CAP[c.setor]) throw new Recusa('R1');
+        const v = foto[c.setor] + c.qtd;
+        return { agregados: ['setor:' + c.setor], gravar: () => { vivos[c.setor] = v; } };
+      }
+    };
+  }
+
+  function porIngresso() {
+    const vivos = new Map(); let foto;
+    SETORES.forEach(([n, cap]) => { for (let i = 1; i <= cap; i++) vivos.set(n + '#' + i, { id: n + '#' + i, setor: n, cpf: null }); });
+    return {
+      fotografar() { foto = new Map([...vivos].map(([k, v]) => [k, { ...v }])); },
+      planejar(c, lida) {
+        regraFora(c, lida);
+        const livres = [...foto.values()].filter(i => i.setor === c.setor && i.cpf === null);
+        if (livres.length < c.qtd) throw new Recusa('R1');
+        const inicio = (c.n * 7) % livres.length, escolhidos = [];
+        for (let k = 0; k < c.qtd; k++) escolhidos.push({ ...livres[(inicio + k) % livres.length], cpf: c.cpf });
+        return { agregados: escolhidos.map(i => i.id), gravar: () => escolhidos.forEach(i => vivos.set(i.id, i)) };
+      }
+    };
+  }
+
+  const DENTRO = new Set(['na transação', 'por construção', 'no ingresso']);
+  const CANDIDATOS = {
+    A: { nome: 'A · o show inteiro', criar: porShow,
+         regras: [['R1', 'lugar no setor', 'na transação'], ['R2', 'até 4 por CPF', 'na transação'], ['R3', 'cota de meia', 'na transação'], ['R4', 'reembolso 48 h', 'no ingresso']] },
+    B: { nome: 'B · o setor', criar: porSetor,
+         regras: [['R1', 'lugar no setor', 'na transação'], ['R2', 'até 4 por CPF', 'projeção + política'], ['R3', 'cota de meia', 'projeção'], ['R4', 'reembolso 48 h', 'no ingresso']] },
+    C: { nome: 'C · o ingresso', criar: porIngresso,
+         regras: [['R1', 'lugar no setor', 'por construção'], ['R2', 'até 4 por CPF', 'projeção + política'], ['R3', 'cota de meia', 'projeção'], ['R4', 'reembolso 48 h', 'na transação']] }
+  };
+
+  function rodar(chave, porRodada) {
+    const cand = CANDIDATOS[chave].criar(), fila = pedidos(), proj = { porCpf: {}, meias: 0 }, gravadas = [], recusas = {}, log = [];
+    let rodadas = 0, conflitos = 0, multi = 0, ingressos = 0;
+    while (fila.length) {
+      rodadas++;
+      const lote = fila.splice(0, porRodada), gravados = new Set(), perderam = [], linha = [];
+      cand.fotografar();
+      const lida = { porCpf: { ...proj.porCpf }, meias: proj.meias };   // a projeção só vê o instante anterior
+      for (const c of lote) {
+        let p;
+        try { p = cand.planejar(c, lida); }
+        catch (r) { if (!(r instanceof Recusa)) throw r; recusas[r.regra] = (recusas[r.regra] || 0) + 1; linha.push('#' + c.n + ' ' + r.regra); continue; }
+        if (p.agregados.some(a => gravados.has(a))) { conflitos++; perderam.push(c); linha.push('#' + c.n + ' conflito'); continue; }
+        p.gravar();
+        p.agregados.forEach(a => gravados.add(a));
+        gravadas.push(c);
+        proj.porCpf[c.cpf] = (proj.porCpf[c.cpf] || 0) + c.qtd;
+        proj.meias += c.meias;
+        ingressos += c.qtd;
+        if (p.agregados.length > 1) multi++;
+        linha.push('#' + c.n + ' ok');
+      }
+      fila.unshift(...perderam);                                        // quem perdeu relê no próximo instante
+      if (log.length < 6) log.push('instante ' + rodadas + ': ' + linha.join(' · '));
+    }
+    const acima = Object.entries(proj.porCpf).filter(([, q]) => q > MAX);
+    // a política de LimitePorCpf.java: a compra que passa do limite sai inteira
+    const soma = {}, excedentes = [];
+    for (const c of gravadas) { const d = (soma[c.cpf] || 0) + c.qtd; if (d > MAX) excedentes.push(c); else soma[c.cpf] = d; }
+    return { rodadas, conflitos, vendas: gravadas.length, ingressos, recusas, multi, acima, meias: proj.meias, excedentes, log };
+  }
+
+  const $ = id => document.getElementById(id);
+  let impl = 'A';
+  const fmtRec = r => Object.keys(r).sort().map(k => k + ' ' + r[k]).join(' · ') || 'nenhuma';
+
+  function render() {
+    const pr = +$('pr').value;
+    $('pro').textContent = pr; $('pr2').textContent = pr;
+    const todos = Object.fromEntries(Object.keys(CANDIDATOS).map(k => [k, rodar(k, pr)]));
+    const r = todos[impl], cand = CANDIDATOS[impl];
+    $('nome').textContent = cand.nome;
+    $('regras').innerHTML = cand.regras.map(([id, nome, onde]) =>
+      '<tr><td>' + id + '</td><td>' + nome + '</td><td><span class="pill ' + (DENTRO.has(onde) ? 'ok' : 'warn') + '">' + onde + '</span></td></tr>').join('');
+    const kpi = (v, l, s) => '<div><b' + (s ? ' class="s"' : '') + '>' + v + '</b><span>' + l + '</span></div>';
+    $('kpis').innerHTML = kpi(r.rodadas, 'instantes') + kpi(r.conflitos, 'conflitos') + kpi(r.vendas, 'vendas') + kpi(r.ingressos, 'ingressos') + kpi(fmtRec(r.recusas), 'recusas', true);
+    $('cmp').innerHTML = Object.entries(todos).map(([k, x]) =>
+      '<tr' + (k === impl ? ' class="us"' : '') + '><td>' + CANDIDATOS[k].nome + '</td><td class="n">' + x.rodadas + '</td><td class="n">' + x.conflitos +
+      '</td><td class="n">' + x.multi + ' de ' + x.vendas + '</td><td class="n">' + x.acima.length + '</td><td class="n">' + Math.max(0, x.meias - COTA) + '</td></tr>').join('');
+    $('log').innerHTML = r.log.map(l => '<li>' + l + '</li>').join('') + (r.rodadas > r.log.length ? '<li>…</li>' : '');
+    const v = $('verdict'), a = todos.A;
+    if (a.conflitos === 0) {
+      v.className = 'verdict ok';
+      v.textContent = 'Com um pedido por instante ninguém disputa versão: as três fronteiras atendem a carga em ' + a.rodadas + ' instantes, e o show inteiro é o desenho mais simples, sem nada para corrigir depois.';
+    } else if (impl === 'A') {
+      v.className = 'verdict bad';
+      v.textContent = 'Nenhuma regra quebra, mas cada instante grava uma compra só: ' + r.conflitos + ' conflitos para ' + r.vendas + ' vendas, e a carga leva ' + r.rodadas + ' instantes.';
+    } else {
+      const quebras = [];
+      if (r.acima.length) quebras.push(r.acima.map(([c, q]) => c + ' com ' + q).join(' e ') + ' (a política cancela ' + r.excedentes.map(c => '#' + c.n).join(' e ') + ')');
+      if (r.meias > COTA) quebras.push((r.meias - COTA) + ' meia(s) acima da cota');
+      v.className = quebras.length ? 'verdict' : 'verdict ok';
+      v.textContent = r.conflitos + ' conflitos contra ' + a.conflitos + ' em A, em ' + r.rodadas + ' instantes. ' +
+        (quebras.length ? 'O que ficou para depois: ' + quebras.join('; ') + '.' : 'Nada quebrou nesta carga.') +
+        (impl === 'C' ? ' E ' + r.multi + ' de ' + r.vendas + ' compras gravaram mais de um agregado na mesma transação.' : '');
+    }
+  }
+
+  document.querySelectorAll('#impl button').forEach(b => b.addEventListener('click', () => {
+    impl = b.dataset.impl;
+    document.querySelectorAll('#impl button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    render();
+  }));
+  $('pr').addEventListener('input', render);
+  render();
+})();
 </script>
 </html>

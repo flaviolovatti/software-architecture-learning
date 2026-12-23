@@ -58,7 +58,7 @@ O GitHub Actions roda os três a cada push (`.github/workflows/check.yml`).
 | #  | Tópico | Trilha | Cenário | Código | Página |
 |----|--------|--------|---------|--------|--------|
 | 01 | Clean Architecture | Arquitetura de software | Reserva de salas de reunião | `architecture/clean` | [docs](docs/architecture/01-clean-architecture.html) |
-| 02 | DDD tático: agregados | Arquitetura de software | Venda de ingressos com capacidade limitada | `architecture/aggregate` | [docs](docs/architecture/02-aggregate.html) |
+| 02 | DDD tático: fronteira do agregado | Arquitetura de software | Venda de ingressos: show, setor ou ingresso como agregado | `architecture/aggregate` | [docs](docs/architecture/02-aggregate.html) |
 | 03 | DDD estratégico: contextos e ACL | Arquitetura de software | Livraria online: catálogo, estoque e entrega | `architecture/contexts` | [docs](docs/architecture/03-bounded-contexts.html) |
 | 04 | Monolito modular | Arquitetura de software | Plataforma de cursos: catálogo, matrícula, certificados e notificações | `architecture/modular` | [docs](docs/architecture/04-modular-monolith.html) |
 | 05 | Strangler Fig | Arquitetura de software | Sistema de um restaurante: cardápio, reservas e pedidos | `architecture/strangler` | [docs](docs/architecture/05-strangler-fig.html) |

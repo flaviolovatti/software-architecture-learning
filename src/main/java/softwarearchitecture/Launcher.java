@@ -59,7 +59,7 @@ public final class Launcher {
 
     static final List<Example> EXAMPLES = List.of(
             new Example("01", "clean-architecture", "Clean Architecture", "architecture/01-clean-architecture.html", CleanArchitectureDemo::main),
-            new Example("02", "aggregate", "DDD tático: agregados", "architecture/02-aggregate.html", AggregateDemo::main),
+            new Example("02", "aggregate", "DDD tático: fronteira do agregado", "architecture/02-aggregate.html", AggregateDemo::main),
             new Example("03", "bounded-contexts", "DDD estratégico: contextos e ACL", "architecture/03-bounded-contexts.html", ContextsDemo::main),
             new Example("04", "modular-monolith", "Monolito modular", "architecture/04-modular-monolith.html", ModularMonolithDemo::main),
             new Example("05", "strangler-fig", "Strangler Fig", "architecture/05-strangler-fig.html", StranglerFigDemo::main),
