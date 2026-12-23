@@ -168,6 +168,7 @@ public final class PagamentoDireto {
   <span class="eyebrow">Limites</span>
   <h2 id="lim-h">O que a técnica não resolve sozinha</h2>
   <p>A comparação só vale para o que a rodada cobre. Um mês que nunca teve estorno não expõe o defeito do motor novo, então a porta pode abrir com um bug escondido. Por isso o desenho dos dados importa tanto quanto o número de rodadas. O parallel run também custa: dois cálculos por fechamento, com a mesma entrada, e um time que precisa olhar as divergências. E a tolerância de centavos é uma decisão de negócio, não uma constante técnica.</p>
+  <p>Quando o legado guarda os dados no formato dele, o motor novo costuma lê-los por uma camada anticorrupção, como no <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/43-anti-corruption-layer.html">Anti-Corruption Layer do design-pattern-learning (43)</a>. Um registro que essa camada recusa precisa entrar na conferência como divergência; se ele só some da rodada do motor novo, a comparação fica limpa pelo motivo errado.</p>
 </section>
 
 <section aria-labelledby="ent-h">

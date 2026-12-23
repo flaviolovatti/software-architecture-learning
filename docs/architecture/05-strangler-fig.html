@@ -175,13 +175,13 @@
 <section aria-labelledby="nb-h">
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
-  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Camada anticorrupção (exemplo 03)</td><td>Costuma ficar entre o sistema novo e o legado para que o modelo antigo não contamine o novo.</td></tr><tr><td>Canary release e feature flags (system-design-learning)</td><td>O estado canário da fachada é o mesmo mecanismo, aplicado à troca de um sistema por outro.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>Módulos com API pequena tornam cada fatia do legado mais fácil de substituir.</td></tr><tr><td>Reescrita total (big bang)</td><td>A alternativa: um dia D e uma chave só. Funciona em sistemas pequenos e sem tráfego real a comparar.</td></tr><tr><td>Branch by abstraction</td><td>A versão do mesmo raciocínio dentro do código: uma interface na frente da implementação antiga, e a nova entra por trás dela.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody><tr><td>Camada anticorrupção (exemplo 03)</td><td>Costuma ficar entre o sistema novo e o legado para que o modelo antigo não contamine o novo.</td></tr><tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/43-anti-corruption-layer.html">Anti-Corruption Layer (design-pattern-learning, 43)</a></td><td>O código dessa camada: o tradutor atrás da fachada, que recusa o código do legado que não conhece em vez de passar adiante um "em aberto" falso.</td></tr><tr><td>Canary release e feature flags (system-design-learning)</td><td>O estado canário da fachada é o mesmo mecanismo, aplicado à troca de um sistema por outro.</td></tr><tr><td>Monolito modular (exemplo 04)</td><td>Módulos com API pequena tornam cada fatia do legado mais fácil de substituir.</td></tr><tr><td>Reescrita total (big bang)</td><td>A alternativa: um dia D e uma chave só. Funciona em sistemas pequenos e sem tráfego real a comparar.</td></tr><tr><td>Branch by abstraction</td><td>A versão do mesmo raciocínio dentro do código: uma interface na frente da implementação antiga, e a nova entra por trás dela.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">
   <span class="eyebrow">Mercado</span>
   <h2 id="mkt-h">Como o mercado usa</h2>
-  <p>A fachada, a sombra e o canário da demo aparecem no mercado como infraestrutura de tráfego: malhas de serviço espelham requisições, controladores de rollout fazem a volta automática, e há serviços gerenciados só para isso. O lado da camada anticorrupção, com gateway, flags, Scientist e CDC do legado, está no exemplo 43 do design-pattern-learning. Aqui o foco é comparar e liberar tráfego.</p>
+  <p>A fachada, a sombra e o canário da demo aparecem no mercado como infraestrutura de tráfego: malhas de serviço espelham requisições, controladores de rollout fazem a volta automática, e há serviços gerenciados só para isso. A tradução de modelo entre o novo e o legado é a camada anticorrupção, no <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/43-anti-corruption-layer.html">Anti-Corruption Layer do design-pattern-learning (43)</a>. Aqui o foco é comparar e liberar tráfego.</p>
   <div class="cases">
     <div class="case"><span class="who">Diffy (Twitter) · comparação de respostas com ruído filtrado</span><h3>Sombra sem falsos positivos</h3>
       <p><b>Problema:</b> respostas trazem carimbos de hora, ids gerados e ordem de lista que mudam a cada chamada, e a comparação acusa diferença em tudo.</p>
@@ -203,6 +203,16 @@
       <p><b>Escolha:</b> um serviço que cria a fachada com rota padrão para o legado e rotas por caminho para os serviços novos.</p>
       <p><b>Por quê:</b> a rota nova é ativada ou desativada como configuração, e o legado continua recebendo o resto.</p>
       <p><b>Trade-off:</b> prende a migração a um provedor, e a fachada vira mais um componente com custo e dono.</p></div>
+    <div class="case"><span class="who">Unleash · LaunchDarkly · feature flags</span><h3>Fatias estáveis por cliente</h3>
+      <p><b>Problema:</b> cliente que vê o pedido num sistema e, no clique seguinte, no outro.</p>
+      <p><b>Escolha:</b> liberação gradual com "stickiness" por id do cliente: a mesma pessoa cai sempre no mesmo lado.</p>
+      <p><b>Por quê:</b> o canário passa a ser uma fatia de clientes, não de requisições, e a volta é mudar a porcentagem no painel.</p>
+      <p><b>Trade-off:</b> sem id de cliente (requisição anônima), a decisão cai num identificador de sessão ou aleatório, e a estabilidade se perde.</p></div>
+    <div class="case"><span class="who">Debezium · CDC do legado</span><h3>As duas bases coerentes durante meses</h3>
+      <p><b>Problema:</b> o legado continua gravando enquanto o novo atende parte das leituras.</p>
+      <p><b>Escolha:</b> capturar as mudanças do banco do legado e aplicá-las no novo, passando pelo tradutor da camada anticorrupção.</p>
+      <p><b>Por quê:</b> o novo enxerga tudo o que o legado grava, sem mudar o código do legado.</p>
+      <p><b>Trade-off:</b> há atraso entre as bases; uma leitura no novo logo depois de uma escrita no legado pode não ver a mudança.</p></div>
   </div>
 </section>
 
@@ -222,6 +232,12 @@
       <tr><td>Flagger</td><td class="param"><code>analysis.threshold</code></td><td>falhas de verificação antes do rollback</td><td>—</td><td>métrica do canário misturada com a do legado</td></tr>
       <tr><td>Diffy</td><td class="param"><code>-allowHttpSideEffects</code></td><td>permite comparar POST, PUT e DELETE</td><td><code>false</code></td><td>ligar contra ambiente com efeitos reais</td></tr>
       <tr><td>Refactor Spaces</td><td class="param"><code>ActivationState</code> da rota</td><td>liga ou desliga a rota para o serviço novo</td><td>—</td><td>desativar a rota sem o legado ainda saber atender</td></tr>
+      <tr><td>Spring Cloud Gateway</td><td class="param">predicado <code>Weight=pedidos, 20</code></td><td>fatia do tráfego de um grupo de rotas</td><td>—</td><td>pesos que não somam o esperado entre as rotas do grupo</td></tr>
+      <tr><td>NGINX</td><td class="param"><code>split_clients "$cookie_cid" $backend</code></td><td>divide por um valor estável, como o id do cliente</td><td>—</td><td>dividir por IP e pôr toda uma empresa atrás de NAT do mesmo lado</td></tr>
+      <tr><td>Unleash</td><td class="param">estratégia <code>flexibleRollout</code> · <code>stickiness</code></td><td>porcentagem e chave de estabilidade</td><td><code>default</code>: userId, senão sessionId, senão aleatório</td><td>chamar sem contexto de usuário e perder a estabilidade</td></tr>
+      <tr><td>Scientist</td><td class="param"><code>compare</code> · <code>ignore</code></td><td>como comparar resultados e quais diferenças aceitar</td><td>igualdade</td><td>comparar objetos com datas ou ordem de lista e afogar o relatório em falsas divergências</td></tr>
+      <tr><td>Scientist</td><td class="param"><code>run_if</code> · amostragem</td><td>roda o experimento só numa fração das chamadas</td><td>todas</td><td>sombra em 100% do tráfego dobrando a carga do sistema novo</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>snapshot.mode</code></td><td>cópia inicial antes de seguir o log</td><td><code>initial</code></td><td>snapshot de tabelas enormes do legado em horário de pico</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -298,6 +314,14 @@
       <p>Liste as rotas restantes com tráfego, valor e custo. Algumas podem ser desligadas porque ninguém usa; outras justificam a migração; e o que ficar precisa de dono e de prazo.</p>
       <p class="fu"><b>Follow-up:</b> "E se o legado precisar ficar?" Aceite isso como decisão explícita e reduza a fachada a uma integração estável.</p>
       <p class="pit"><b>Erro comum:</b> começar a migração seguinte antes de terminar esta.</p></details>
+    <details><summary>Depois de mover 20% das consultas para o sistema novo, clientes reclamam que o status do pedido "volta no tempo". Por quê?</summary>
+      <p>A divisão é por requisição, não por cliente: o mesmo cliente alterna entre os dois sistemas, e o novo está alguns segundos atrás do legado por causa da sincronização.</p>
+      <p class="fu"><b>Follow-up:</b> "Como corrigir?" Fatia estável por cliente (flag com stickiness ou divisão por id), e medir o atraso da sincronização.</p>
+      <p class="pit"><b>Erro comum:</b> reduzir a fatia para 5% e achar que o problema sumiu.</p></details>
+    <details><summary>A diretoria quer desligar o legado porque a sombra está sem divergências há um mês. O que você conferiria antes?</summary>
+      <p>Se todo o tráfego passa pela fachada: jobs noturnos, relatórios, integrações de parceiros e acessos diretos ao banco do legado não aparecem na sombra.</p>
+      <p class="fu"><b>Follow-up:</b> "Como achar quem ainda usa?" Logs de acesso do próprio legado e do banco dele, por cliente e por origem, por um período que cubra fechamentos mensais.</p>
+      <p class="pit"><b>Erro comum:</b> desligar no início do mês e descobrir o relatório de fechamento no dia 30.</p></details>
   </div>
 </section>
 
