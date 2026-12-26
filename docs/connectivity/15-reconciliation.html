@@ -251,11 +251,11 @@
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
-    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (exemplo 41 do system-design-learning)</a></td><td>Lá, a conciliação compara livro e extrato pela referência e lista três tipos de diferença. Aqui entram o prazo de liquidação (em trânsito não é quebra), o livro com pendente e efetivado, e o que se resolve sozinho.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (system-design-learning, 41)</a></td><td>Lá, a conciliação compara livro e extrato pela referência e lista três tipos de diferença. Aqui entram o prazo de liquidação (em trânsito não é quebra), o livro com pendente e efetivado, e o que se resolve sozinho.</td></tr>
     <tr><td>Idempotência e resultado desconhecido (exemplo 12)</td><td>O 12 evita a execução em dobro na origem e deixa o desconhecido pendente. A conciliação é quem fecha o desconhecido e quem pega a execução em dobro que escapou.</td></tr>
     <tr><td>Ingestão de arquivos de retorno (exemplo 14)</td><td>O extrato chega como arquivo, e o pipeline do 14 garante que cada linha entra uma vez. A conciliação começa onde ele termina, com as linhas já lidas.</td></tr>
     <tr><td>Máquina de estados (exemplo 11)</td><td>Pendente, efetivada e estornada são estados do livro, não do status que o banco informa. Um status "liquidada" por webhook não substitui a linha do extrato.</td></tr>
-    <tr><td>Saga e compensação (<a href="https://flaviolovatti.github.io/design-pattern-learning/behavioral/04-command.html">design-pattern-learning</a> e <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">system-design-learning</a>)</td><td>O estorno de uma pendente que nunca liquidou é uma compensação: desfaz a reserva sem fingir que a transferência não foi tentada.</td></tr>
+    <tr><td>Saga e compensação (<a href="https://flaviolovatti.github.io/design-pattern-learning/behavioral/04-command.html">Command (design-pattern-learning, 04)</a> e <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>)</td><td>O estorno de uma pendente que nunca liquidou é uma compensação: desfaz a reserva sem fingir que a transferência não foi tentada.</td></tr>
   </tbody></table></div>
 </section>
 

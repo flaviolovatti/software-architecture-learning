@@ -168,7 +168,7 @@
   <text x="386" y="240" text-anchor="middle" class="t-small">reprocessada quando</text><text x="386" y="256" text-anchor="middle" class="t-small">o código é mapeado</text>
   <text x="542" y="240" text-anchor="middle" class="t-small">não marca o arquivo:</text><text x="542" y="256" text-anchor="middle" class="t-small">a próxima varredura relê</text>
 </svg>
-</div><figcaption>Os filtros 1 e 3 decidem sobre o arquivo inteiro; o 2 e o 4, sobre cada linha. O hash do filtro 1 é um atalho: evita reler um reenvio. A garantia está no 4, porque um retificador tem conteúdo novo e linhas velhas. O arquivo só é marcado como importado depois da última linha. É o padrão Pipes and Filters do <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/32-pipes-and-filters.html">exemplo 32 do design-pattern-learning</a>, com o leitor de cada banco como filtro trocável.</figcaption></figure>
+</div><figcaption>Os filtros 1 e 3 decidem sobre o arquivo inteiro; o 2 e o 4, sobre cada linha. O hash do filtro 1 é um atalho: evita reler um reenvio. A garantia está no 4, porque um retificador tem conteúdo novo e linhas velhas. O arquivo só é marcado como importado depois da última linha. É o padrão <a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/32-pipes-and-filters.html">Pipes and Filters (design-pattern-learning, 32)</a>, com o leitor de cada banco como filtro trocável.</figcaption></figure>
 </section>
 
 <section aria-labelledby="af-h">
@@ -289,8 +289,8 @@
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
-    <tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/32-pipes-and-filters.html">Pipes and Filters (exemplo 32 do design-pattern-learning)</a></td><td>Lá, a importação de pedidos de um marketplace como uma sequência de filtros independentes. Aqui, a mesma forma, com a idempotência no último filtro e o leitor de cada banco trocável.</td></tr>
-    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (exemplo 14 do system-design-learning)</a></td><td>A mesma ideia, em lote: a entrega é pelo menos uma vez (reenvio, retificador, reprocessamento), e o "uma vez" é do efeito, pela chave de cada lançamento na transação que o aplica.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/32-pipes-and-filters.html">Pipes and Filters (design-pattern-learning, 32)</a></td><td>Lá, a importação de pedidos de um marketplace como uma sequência de filtros independentes. Aqui, a mesma forma, com a idempotência no último filtro e o leitor de cada banco trocável.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a></td><td>A mesma ideia, em lote: a entrega é pelo menos uma vez (reenvio, retificador, reprocessamento), e o "uma vez" é do efeito, pela chave de cada lançamento na transação que o aplica.</td></tr>
     <tr><td>Webhooks confiáveis (exemplo 13)</td><td>A inbox de lá deduplica pelo id do evento; aqui o arquivo é uma inbox em lote, deduplicada pelo NSU. A diferença é que um arquivo pode estar incompleto, e um evento, não.</td></tr>
     <tr><td>Idempotência e resultado desconhecido (exemplo 12)</td><td>Para o Boreal, a política no timeout era esperar o arquivo do dia seguinte. É este arquivo que resolve, de vez, o que ficou desconhecido.</td></tr>
     <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>O leitor de cada banco é uma ACL para layouts, e a quarentena é o mesmo "sem tradução" de lá: guardar o que não se sabe ler, sem parar o resto.</td></tr>
