@@ -273,7 +273,7 @@
     <tr><td>Máquina de estados (exemplo 11)</td><td>Estados terminais e transições que só andam para frente. Um 403 atrasado de um consentimento já revogado não muda nada.</td></tr>
     <tr><td>Webhooks e fila de entregas (exemplo 13)</td><td>Avisar o banco da revogação é uma entrega para fora, com repetição até a confirmação, sem segurar o efeito local.</td></tr>
     <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (exemplo 08 do system-design-learning)</a></td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
-  </tbody></table></div>
+  <tr><td><a href="https://flaviolovatti.github.io/security-learning/identidade/01-oauth-pkce.html">OAuth 2.1 com PKCE (exemplo 01 do security-learning)</a></td><td>O fluxo de autorização por baixo do consentimento: o código de uso único e o PKCE impedem que um código interceptado vire token. Aqui fica o que o consentimento permite e por quanto tempo.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">

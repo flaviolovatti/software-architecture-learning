@@ -251,7 +251,7 @@
     <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (exemplo 41 do system-design-learning)</a></td><td>Lá, o consumidor de webhooks deduplica e só anda para frente. Aqui entram a assinatura, a inbox e o lado de quem envia.</td></tr>
     <tr><td>Máquina de estados e ACL de status (exemplo 11)</td><td>Notificações de status passam pela inbox e depois pela máquina de estados, que ignora o que chegou atrasado.</td></tr>
     <tr><td>Retry com backoff e fila com dead-letter (exemplos <a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">08</a> e <a href="https://flaviolovatti.github.io/system-design-learning/messaging/13-dead-letter-queue.html">13</a> do system-design-learning)</td><td>As peças da fila de entregas: espera crescente com jitter e um lugar para o que não deu certo.</td></tr>
-  </tbody></table></div>
+  <tr><td><a href="https://flaviolovatti.github.io/security-learning/chaves/04-envelope-encryption.html">Segredos e chaves: envelope encryption (exemplo 04 do security-learning)</a></td><td>Aceitar o segredo antigo e o novo durante a troca é rotação com versão. Lá, a mesma ideia vale para a chave mestra que embrulha as chaves de cada registro, trocada sem cifrar os dados de novo.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">
